@@ -1,0 +1,573 @@
+package ye.field.midan;
+import android.app.*;
+import android.os.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.content.*;
+import android.widget.*;
+import android.view.*;
+import android.text.*;
+import android.security.keystore.*;
+import java.security.*;
+import javax.crypto.*;
+import javax.crypto.spec.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.math.*;
+import org.json.*;
+public class Main extends Activity {
+ static final String API="https://wkfwcvcyxxqhfowudsmv.supabase.co/rest/v1/rpc/field_api"; // HTTPS gateway, empty for isolated demo
+ boolean demo=API.isEmpty(),busy;
+ int ink=0xff153549,teal=0xff00695e,muted=0xff476274;
+ LinearLayout body; JSONObject session; SecretKey key;
+ String[] types={"سند تحصيل","متابعة ميدانية","إخلاء يومي","سند إيداع","مصروف","توريد معلّق"};
+ String[] codes={"receipt","visit","clearance","deposit","expense","pending_deposit"};
+ String[] money={"YER","SAR","USD"};
+ String photo=""; TextView hint; ImageView preview; int page;
+ int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
+ void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
+ LinearLayout root,foot; ScrollView scroll;
+ GradientDrawable shape(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
+ Drawable glyph(int index,int color){
+ Drawable icon=getDrawable(getResources().getIdentifier("mark"+index,"drawable",getPackageName())).mutate();icon.setTint(color);return icon;}
+ Button small(String name,int ic,boolean selected,Runnable go){
+ Button b=new Button(this);b.setStateListAnimator(null);b.setElevation(0);b.setText(name);b.setTextSize(13);b.setAllCaps(false);b.setTextColor(selected?teal:muted);b.setPadding(dp(2),dp(8),dp(2),dp(8));b.setMinimumWidth(0);b.setMinWidth(0);b.setMinHeight(dp(48));b.setGravity(Gravity.CENTER);
+ b.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x22008076),shape(selected?0xffdcf5ef:Color.WHITE,12),null));
+ if(ic>=0)b.setCompoundDrawablesWithIntrinsicBounds(null,glyph(ic,selected?teal:muted),null,null);
+ b.setOnClickListener(v->{if(!busy)go.run();});return b;}
+ void nav(int selected){
+ LinearLayout n=new LinearLayout(this);foot.addView(n);
+ String[] names={"اليوم","السجل","التقارير","المعلّقات"};
+ Runnable[] go={()->home(),()->history(),()->report(today()),()->pendingView()};
+ for(int i=0;i<4;i++)n.addView(small(names[i],i,i==selected,go[i]),new LinearLayout.LayoutParams(0,-2,1));}
+ static boolean splitAt(int width,float scale){return width>=Math.round(558*Math.max(1f,scale/1.12f));}
+ static int gridAt(int width,float scale){return width>=Math.round(295*Math.max(1f,scale))?3:2;}
+ class Adaptive extends LinearLayout{
+ int threshold;boolean horizontal;
+ Adaptive(int threshold){super(Main.this);this.threshold=threshold;setOrientation(VERTICAL);setGravity(Gravity.TOP);}
+ protected void onMeasure(int w,int h){
+ int width=MeasureSpec.getSize(w)-getPaddingLeft()-getPaddingRight();
+ float scale=getResources().getConfiguration().fontScale;
+ horizontal=getChildCount()==2&&(threshold==0?splitAt((int)(width/getResources().getDisplayMetrics().density),scale):width>=dp(Math.round(threshold*Math.max(1f,scale/1.15f))));
+ int direction=horizontal?HORIZONTAL:VERTICAL;if(getOrientation()!=direction)setOrientation(direction);
+ for(int i=0;i<getChildCount();i++){LayoutParams p=(LayoutParams)getChildAt(i).getLayoutParams();p.width=horizontal?0:-1;p.weight=horizontal?(threshold==0?(i==0?0.44f:0.56f):1):0;p.rightMargin=horizontal&&i==1?dp(threshold==0?14:8):0;}
+ super.onMeasure(w,h);
+ }
+ }
+ Adaptive panes;
+ LinearLayout column(Adaptive a){LinearLayout box=new LinearLayout(this);box.setOrientation(1);a.addView(box,new LinearLayout.LayoutParams(-1,-2));return box;}
+ void second(){body=column(panes);}
+ class QuickGrid extends ViewGroup{
+ int cols,cell,rowHeight;
+ QuickGrid(){super(Main.this);}
+ protected void onMeasure(int w,int h){int width=MeasureSpec.getSize(w);cols=gridAt((int)(width/getResources().getDisplayMetrics().density),getResources().getConfiguration().fontScale);
+ cell=(width-dp(7)*(cols-1))/cols;rowHeight=dp(64);
+ for(int i=0;i<getChildCount();i++){View b=getChildAt(i);b.measure(MeasureSpec.makeMeasureSpec(cell,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));rowHeight=Math.max(rowHeight,b.getMeasuredHeight());}
+ int lines=(getChildCount()+cols-1)/cols;setMeasuredDimension(width,lines*rowHeight+(lines-1)*dp(7));}
+ protected void onLayout(boolean changed,int l,int t,int r,int b){for(int i=0;i<getChildCount();i++){int x=getWidth()-cell-(i%cols)*(cell+dp(7)),y=i/cols*(rowHeight+dp(7));getChildAt(i).layout(x,y,x+cell,y+rowHeight);}}
+ }
+ void pickCustomer(AutoCompleteTextView field,Collection<String> values,Runnable after){
+ field.dismissDropDown();LinearLayout box=new LinearLayout(this);box.setLayoutDirection(1);box.setOrientation(1);box.setPadding(dp(14),dp(8),dp(14),dp(4));
+ EditText query=new EditText(this);style(query,Color.WHITE,ink);query.setSingleLine();query.setHint("ابحث بالاسم أو الرقم");box.addView(query,new LinearLayout.LayoutParams(-1,-2));
+ TextView empty=new TextView(this);empty.setText("لا يوجد عميل مطابق");empty.setGravity(Gravity.CENTER);empty.setPadding(0,dp(10),0,dp(10));box.addView(empty);
+ ListView list=new ListView(this);box.addView(list,new LinearLayout.LayoutParams(-1,-2));
+ ArrayList<String> shown=new ArrayList<>();ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,shown);list.setAdapter(adapter);
+ Runnable update=()->{String q=clean(query.getText().toString());shown.clear();for(String name:values)if(clean(name).contains(q))shown.add(name);empty.setVisibility(shown.isEmpty()?0:8);adapter.notifyDataSetChanged();};update.run();
+ query.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int b,int c){}public void onTextChanged(CharSequence s,int a,int b,int c){}public void afterTextChanged(Editable e){update.run();}});
+ AlertDialog dialog=new AlertDialog.Builder(this).setView(box).setNegativeButton("إلغاء",null).create();
+ list.setOnItemClickListener((p,v,i,id)->{field.setText(shown.get(i),false);field.setError(null);dialog.dismiss();field.post(after);});
+ dialog.show();dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+ }
+ void start(String title){
+ returnTo=null;
+ if(page==0)getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+ else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+ if(body!=null)((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(body.getWindowToken(),0);
+ root=new LinearLayout(this);root.setLayoutDirection(1);root.setOrientation(1);root.setBackgroundColor(0xfff3f6fa);
+ root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
+ LinearLayout bar=new LinearLayout(this);bar.setGravity(Gravity.CENTER_VERTICAL);bar.setPadding(dp(10),dp(4),dp(10),dp(4));bar.setBackgroundColor(Color.WHITE);root.addView(bar);
+ if(page>1){Button back=small("",7,false,()->onBackPressed());back.setContentDescription("رجوع");bar.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));}
+ TextView h=new TextView(this);h.setText(title);h.setTextColor(ink);h.setTypeface(Typeface.DEFAULT_BOLD);h.setTextSize(20);h.setPadding(dp(6),dp(7),dp(6),dp(7));h.setGravity(Gravity.RIGHT);bar.addView(h,new LinearLayout.LayoutParams(0,-2,1));
+ if(page==1)bar.addView(small("التحديثات",-1,false,()->remote(true)));
+ root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,orr,ob)->{
+ int hgt=b-t-v.getPaddingBottom()-v.getPaddingTop();
+ boolean compact=hgt<dp(245);
+ bar.setVisibility(compact&&page==3?View.GONE:View.VISIBLE);
+ if(v==root&&page==3&&foot!=null&&foot.getChildCount()==2)foot.getChildAt(0).setVisibility(compact?View.GONE:View.VISIBLE);
+ });
+ scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+ panes=new Adaptive(0);panes.setPadding(dp(12),dp(3),dp(12),dp(12));body=column(panes);body.setFocusableInTouchMode(true);scroll.addView(panes);
+ foot=page==3?new Adaptive(0):new LinearLayout(this);foot.setOrientation(1);foot.setElevation(dp(7));foot.setPadding(dp(9),dp(5),dp(9),dp(6));foot.setBackgroundColor(Color.WHITE);root.addView(foot);setContentView(root);
+ if(page==1)nav(0);else if(page==2)nav(title.contains("تقرير")?2:title.contains("معلّقات")?3:1);
+ }
+ int chosen;
+ void dashboard(List<JSONObject> all,int pending){
+ label(session.optString("name")+"    •    "+today(),14,muted);
+ LinearLayout main=body,card=add(new LinearLayout(this));card.setOrientation(1);card.setPadding(dp(13),dp(2),dp(13),dp(10));
+ GradientDrawable paint=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff102e44,0xff075f61});paint.setCornerRadius(dp(22));card.setBackground(paint);body=card;
+ label("التحصيل الفعلي اليوم",15,0xffbcece1);TextView value=label("",25,Color.WHITE);
+ TextView breakdown=label("",13,0xffe6f6f6);LinearLayout selector=add(new LinearLayout(this));
+ Button[] tabs=new Button[3];
+ Runnable redraw=()->{
+ BigDecimal[] sums=new BigDecimal[6];Arrays.fill(sums,BigDecimal.ZERO);BigDecimal hold=BigDecimal.ZERO;
+ for(JSONObject a:all)if(a.optInt("stage")>=0&&today().equals(a.optString("date"))&&money[chosen].equals(a.optString("currency"))&&type(a)!=1){int k=type(a);sums[k]=sums[k].add(num(a.optString("amount")));if(k==0)hold=hold.add(num(a.optString("pending")));}
+ value.setText(fmt(sums[0].subtract(hold).add(sums[5]))+"  "+money[chosen]);breakdown.setText("إيداع  "+fmt(sums[3])+"     •     مصروف  "+fmt(sums[4])+"     •     معلّق  "+fmt(hold));
+ for(int j=0;j<3;j++){tabs[j].setBackground(shape(j==chosen?0xffb6f6df:0x18ffffff,11));tabs[j].setTextColor(j==chosen?ink:Color.WHITE);tabs[j].setSelected(j==chosen);}
+ };
+ String[] names={"يمني","سعودي","دولار"};for(int i=0;i<3;i++){final int j=i;tabs[i]=small(names[i],-1,false,()->{chosen=j;redraw.run();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.rightMargin=dp(5);selector.addView(tabs[i],p);}redraw.run();body=main;
+ Button syncBtn=action("مزامنة أودو    •    "+pending+" بانتظار الإرسال",false,()->sync());syncBtn.setTextColor(teal);syncBtn.setCompoundDrawablesWithIntrinsicBounds(null,null,glyph(6,teal),null);syncBtn.setCompoundDrawablePadding(dp(9));
+ label(syncText,13,muted);
+ second();label("تسجيل حركة",16,ink);
+ String[] captions={"تحصيل","متابعة","توريد معلّق","إيداع","مصروف","إخلاء يومي"};
+ int[] icons={5,8,3,9,4,1};
+ Runnable[] acts={()->new Batch(false,true),()->form(1),()->new Batch(true),()->form(3),()->form(4),()->form(2)};
+ QuickGrid grid=add(new QuickGrid());
+ for(int i=0;i<6;i++){Button b=small(captions[i],icons[i],i==0,acts[i]);b.setTypeface(Typeface.DEFAULT_BOLD);b.setCompoundDrawablePadding(dp(4));grid.addView(b);}
+ action("تحصيل جماعي",false,()->new Batch(false));
+ label("نسخة تجريبية "+version()+"  •  استخدم بيانات وهمية فقط",13,muted);
+ action("تسجيل الخروج",false,()->new AlertDialog.Builder(this).setTitle("تسجيل الخروج؟").setMessage("ستحتاج إلى ملف التفعيل للدخول مجددًا. تبقى حركاتك على الهاتف.").setPositiveButton("خروج",(d,w)->{if(file("session").delete()){chosen=0;login();}else toast("تعذّر الخروج");}).setNegativeButton("إلغاء",null).show());
+ }
+ <T extends View>T add(T v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);body.addView(v,p);return v;}
+ void style(TextView v,int bg,int fg){GradientDrawable d=new GradientDrawable();d.setColor(bg);d.setCornerRadius(dp(13));if(v instanceof EditText){
+ android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
+ GradientDrawable focus=shape(0xfff1fffa,12);focus.setStroke(dp(2),teal);d.setStroke(dp(1),0xffd5dfe7);
+ states.addState(new int[]{android.R.attr.state_focused},focus);states.addState(new int[0],d);v.setBackground(states);v.setHintTextColor(muted);
+ }else if(v instanceof Button)v.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x2264bda7),d,null));else v.setBackground(d);v.setPadding(dp(10),dp(8),dp(10),dp(8));if(v instanceof EditText)v.setMinHeight(dp(48));v.setTextColor(fg);v.setTextSize(15);v.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);}
+ TextView label(String s,int n,int c){TextView t=add(new TextView(this));t.setText(s);t.setTextSize(n);t.setTextColor(c);t.setGravity(Gravity.RIGHT);if(n>19)t.setTypeface(Typeface.DEFAULT_BOLD);return t;}
+ Button action(String s,boolean strong,Runnable r){Button b=add(new Button(this));style(b,strong?teal:Color.WHITE,strong?Color.WHITE:ink);b.setStateListAnimator(null);b.setElevation(0);b.setText(s);b.setMinHeight(dp(50));if(strong){b.setGravity(Gravity.CENTER);b.setTypeface(Typeface.DEFAULT_BOLD);}b.setAllCaps(false);b.setOnClickListener(v->{if(!busy)r.run();});return b;}
+ EditText input(String s){EditText e=add(new EditText(this));style(e,Color.WHITE,ink);e.setHint(s);e.setHintTextColor(muted);e.setSingleLine();return e;}
+ Spinner choices(String[] a){Spinner s=add(new Spinner(this,Spinner.MODE_DIALOG));s.setPrompt(a.length==3?"اختيار العملة":a[0].equals("وعد بالسداد")?"نتيجة المتابعة":a[0]);s.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,a));s.setMinimumHeight(dp(50));GradientDrawable box=shape(0xfff6f9fb,12);box.setStroke(dp(1),0xffd3dfe7);s.setBackground(box);return s;}
+ public void onCreate(Bundle b){super.onCreate(b);if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);getWindow().setSoftInputMode(16);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);getWindow().setStatusBarColor(ink);
+ try{openDb();KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);if(!ks.containsAlias("field")){KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");gen.init(new KeyGenParameterSpec.Builder("field",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());gen.generateKey();}key=(SecretKey)ks.getKey("field",null);
+ if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()){home();return;}}login();
+ }catch(Exception e){start("تعذّر فتح التخزين الآمن");label("احتفظ ببيانات التطبيق وراجع المسؤول",16,ink);}}
+ boolean active(){return session!=null&&session.optLong("until")>System.currentTimeMillis();}
+ File file(String name){return new File(getFilesDir(),name);}
+ void save(String name,JSONObject value)throws Exception{Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(1,key);File tmp=file(name+".tmp");try(FileOutputStream out=new FileOutputStream(tmp)){out.write(c.getIV());out.write(c.doFinal(value.toString().getBytes("UTF-8")));out.getFD().sync();}if(!tmp.renameTo(file(name)))throw new IOException();}
+ JSONObject read(String name)throws Exception{File f=file(name);byte[] data=new byte[(int)f.length()];try(DataInputStream in=new DataInputStream(new FileInputStream(f))){in.readFully(data);}Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(2,key,new GCMParameterSpec(128,data,0,12));return new JSONObject(new String(c.doFinal(data,12,data.length-12),"UTF-8"));}
+ String prefix(){return (demo?"demo":"user")+session.optInt("id")+"_";}
+ List<String> queue(){List<String> result=new ArrayList<>();for(String f:fileList())if(f.startsWith(prefix())&&f.endsWith(".bin"))result.add(f);return result;}
+ JSONObject post(String path,JSONObject data,String token)throws Exception{
+ if(!API.startsWith("https://"))throw new IOException();HttpURLConnection h=(HttpURLConnection)new URL((path.equals("/check")||path.equals("/submit"))?"https://wkfwcvcyxxqhfowudsmv.supabase.co/functions/v1/midan-bridge":API).openConnection();try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(10000);h.setReadTimeout(30000);h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");h.setRequestProperty("apikey","sb_publishable_bBS9sHCHW0Br8kwZ9XQ3pQ_9bwUuULh");data=new JSONObject().put("ticket",token).put("op",path.substring(1)).put("body",data);
+ try(OutputStream out=h.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}if(h.getResponseCode()!=200)throw new IOException();
+ try(Scanner s=new Scanner(h.getInputStream(),"UTF-8")){return new JSONObject(s.useDelimiter("\\A").next());}}finally{h.disconnect();}}
+ void login(){page=0;session=null;start("تفعيل ميدان");
+ label("نسخة اختبار • بيانات وهمية فقط",18,ink);
+ label("اختر ملف Midan-Test.txt من التنزيلات لتفعيل حساب التجربة. بعد التفعيل تستطيع الحفظ دون اتصال.",16,muted);
+ action("اختيار ملف التفعيل",true,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/*"),77));
+ }
+ void activate(Intent data){
+ try(InputStream stream=getContentResolver().openInputStream(data.getData());Scanner scan=new Scanner(stream,"UTF-8")){
+ String t=scan.nextLine().trim();if(!t.matches("[0-9a-f]{64}"))throw new IOException();
+ busy=true;toast("جارٍ التحقق من التفعيل");new Thread(()->{try{JSONObject res=post("/login",new JSONObject(),t);res.put("token",t);runOnUiThread(()->{busy=false;try{enter(res);}catch(Exception e){toast("تعذّر حفظ الجلسة");}});}catch(Exception e){runOnUiThread(()->{busy=false;toast("تحقق من اتصال الإنترنت وملف التفعيل");});}}).start();
+ }catch(Exception e){toast("اختر ملف التفعيل الصحيح");}}
+ void remote(boolean update){
+ busy=true;toast(update?"جارٍ التحقق من التحديثات":"جارٍ تحميل السجل");
+ new Thread(()->{try{
+ int current=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
+ JSONObject r=post(update?"/release":"/list",new JSONObject().put("code",current),session.getString("token"));
+ if(update&&r.getInt("code")>current){
+ byte[] bytes=android.util.Base64.decode(r.getString("apk"),2);
+ File f=new File(getCacheDir(),"Midan.apk");try(FileOutputStream out=new FileOutputStream(f)){out.write(bytes);}
+ android.content.pm.PackageInfo p=getPackageManager().getPackageArchiveInfo(f.getPath(),64),me=getPackageManager().getPackageInfo(getPackageName(),64);
+ if(p==null||!getPackageName().equals(p.packageName)||p.versionCode!=r.getInt("code")||p.signatures==null||p.signatures.length!=1||!Arrays.equals(me.signatures,p.signatures)){f.delete();throw new IOException();}
+ runOnUiThread(()->{busy=false;new AlertDialog.Builder(this).setTitle("تحديث ميدان "+p.versionName).setMessage("تم التحقق من توقيع التطبيق. هل تريد فتح مثبّت أندرويد؟").setNegativeButton("لاحقًا",null).setPositiveButton("تحديث",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFile.URI,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}catch(Exception e){toast("تعذّر فتح المثبّت");}}).show();});return;}
+ runOnUiThread(()->{busy=false;if(update){toast(r.optInt("code")==current?"لديك أحدث إصدار":"لا يوجد إصدار أحدث منشور");return;}
+ page=2;start("المستلم على الخادم");action("العودة للرئيسية",false,()->home());JSONArray list=r.optJSONArray("items");if(list==null||list.length()==0)label("لم تصل أي مسودات بعد",17,muted);else for(int i=0;i<list.length();i++){JSONObject a=list.optJSONObject(i);int idx=Arrays.asList(codes).indexOf(a.optString("kind"));if(idx<0)continue;TextView v=label(types[idx]+" • "+a.optString("date")+"\n"+a.optString("customer")+" "+a.optString("amount")+" "+a.optString("currency")+"\n"+a.optString("ref")+" "+a.optString("note")+(a.optBoolean("attached")?" • صورة مستلمة":""),16,ink);style(v,Color.WHITE,ink);}});
+ }catch(Exception e){runOnUiThread(()->{busy=false;toast("تعذّر الاتصال أو التحقق. لم تتغير المسودات");});}}).start();}
+ void enter(JSONObject s)throws Exception{s.put("demo",demo).put("until",System.currentTimeMillis()+604800000L);save("session",s);session=s;home();}
+ String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "";}}
+ android.database.sqlite.SQLiteDatabase db;
+ String syncText="الحفظ على الجهاز • الربط التجريبي غير مفعّل";
+ void openDb(){
+ db=openOrCreateDatabase("midan.db",MODE_PRIVATE,null);
+ db.execSQL("CREATE TABLE IF NOT EXISTS entries(owner TEXT,id TEXT,stage INTEGER NOT NULL,summary BLOB NOT NULL,PRIMARY KEY(owner,id))");
+ db.execSQL("CREATE TABLE IF NOT EXISTS pictures(owner TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(owner,id,part))");
+ }
+ byte[] crypt(String scope,byte[] input,boolean encrypt)throws Exception{
+ Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+ if(encrypt)c.init(1,key);else c.init(2,key,new GCMParameterSpec(128,input,0,12));
+ c.updateAAD(scope.getBytes("UTF-8"));
+ if(!encrypt)return c.doFinal(input,12,input.length-12);
+ ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(c.getIV());out.write(c.doFinal(input));return out.toByteArray();
+ }
+ synchronized void insertRecord(JSONObject source,int stage)throws Exception{
+ String owner=prefix(),id=source.getString("uuid"),scope=owner+id;
+ UUID.fromString(id);
+ try(android.database.Cursor c=db.rawQuery("SELECT id FROM entries WHERE owner=? AND id=?",new String[]{owner,id})){if(c.moveToFirst())return;}
+ JSONObject a=new JSONObject(source.toString());String image=a.optString("photo");a.remove("photo");a.put("attached",!image.isEmpty());
+ db.beginTransaction();
+ try{db.execSQL("INSERT INTO entries VALUES(?,?,?,?)",new Object[]{owner,id,stage,crypt(scope,a.toString().getBytes("UTF-8"),true)});
+ for(int pos=0;pos<image.length();pos+=240000){int part=pos/240000;
+ db.execSQL("INSERT INTO pictures VALUES(?,?,?,?)",new Object[]{owner,id,part,crypt(scope+":"+part,image.substring(pos,Math.min(pos+240000,image.length())).getBytes("UTF-8"),true)});}
+ db.setTransactionSuccessful();}finally{db.endTransaction();}
+ }
+ List<JSONObject> rows(){
+ ArrayList<JSONObject> list=new ArrayList<>();String owner=prefix();
+ try(android.database.Cursor c=db.rawQuery("SELECT id,stage,summary FROM entries WHERE owner=? ORDER BY rowid DESC",new String[]{owner})){
+ while(c.moveToNext()){JSONObject a=new JSONObject(new String(crypt(owner+c.getString(0),c.getBlob(2),false),"UTF-8"));a.put("stage",c.getInt(1));list.add(a);}
+ }catch(Exception e){throw new IllegalStateException(e);}return list;}
+ String imageFor(JSONObject a)throws Exception{
+ String id=a.getString("uuid"),owner=prefix();StringBuilder s=new StringBuilder();
+ try(android.database.Cursor c=db.rawQuery("SELECT part,data FROM pictures WHERE owner=? AND id=? ORDER BY part",new String[]{owner,id})){while(c.moveToNext())s.append(new String(crypt(owner+id+":"+c.getInt(0),c.getBlob(1),false),"UTF-8"));}
+ if(a.optBoolean("attached")&&s.length()==0)throw new IOException();return s.toString();}
+ String fmt(BigDecimal amount){return new java.text.DecimalFormat("#,##0.##",new java.text.DecimalFormatSymbols(Locale.US)).format(amount);}
+ String stage(JSONObject a){int n=a.optInt("stage");return n<0?"اختبار سابق":n==0?"بانتظار المزامنة":"مسودة أودو رقم "+n;}
+ int type(JSONObject a){return Arrays.asList(codes).indexOf(a.optString("kind"));}
+ void pair(String s,Runnable left,String t,Runnable right){
+ LinearLayout l=add(new LinearLayout(this));l.setLayoutDirection(1);
+ String[] names={s,t};Runnable[] clicks={left,right};
+ for(int i=0;i<2;i++){Button b=new Button(this);style(b,Color.WHITE,ink);b.setText(names[i]);b.setTextSize(16);b.setTypeface(Typeface.DEFAULT_BOLD);b.setMinHeight(dp(64));final int j=i;b.setOnClickListener(v->{if(!busy)clicks[j].run();});
+ LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i==1)p.rightMargin=dp(9);l.addView(b,p);}}
+ String totals(List<JSONObject> data,String day,boolean full){
+ StringBuilder result=new StringBuilder();int visits=0,count=0;
+ for(JSONObject a:data)if(day.equals(a.optString("date"))&&a.optInt("stage")>=0){count++;if(type(a)==1)visits++;}
+ result.append(count+" حركة    •    "+visits+" متابعة ميدانية");
+ for(String cur:money){BigDecimal[] v=new BigDecimal[6];Arrays.fill(v,BigDecimal.ZERO);int n=0;BigDecimal hold=BigDecimal.ZERO;
+ for(JSONObject a:data){if(a.optInt("stage")<0||!day.equals(a.optString("date"))||!cur.equals(a.optString("currency")))continue;int k=type(a);if(k<0||k==1)continue;if(k==0)hold=hold.add(new BigDecimal(a.optString("pending","0")));v[k]=v[k].add(new BigDecimal(a.optString("amount")));n++;}
+ if(n==0)continue;
+ BigDecimal actual=v[0].subtract(hold).add(v[5]);result.append("\n\n"+cur+"    •    التحصيل الفعلي "+fmt(actual)+"\nالسندات "+fmt(v[0])+"   |   المعلّق "+fmt(hold)+"\nتوريد معلّقات "+fmt(v[5])+"\nإيداع "+fmt(v[3])+"    |    مصروف "+fmt(v[4]));
+ if(full)result.append("\nإخلاء "+fmt(v[2])+"    |    صافي الحركة "+fmt(actual.subtract(v[3]).subtract(v[4])));}
+ return result.toString();}
+ void home(){if(!active()){login();return;}page=1;photo="";preview=null;start("ميدان");
+ for(String f:queue())try{insertRecord(read(f),0);}catch(Exception e){label("تعذّر استيراد مسودة قديمة، احتفظ بالنسخة.",15,ink);}
+ List<JSONObject> all=rows();int pending=0;for(JSONObject a:all)if(a.optInt("stage")==0)pending++;
+ dashboard(all,pending);
+ }
+ Runnable returnTo;
+ String[] outcomes={"وعد بالسداد","لم يرد","طلب كشف حساب","اعتراض على الحساب","يحتاج زيارة"};
+ String[] outcomeKeys={"payment_promise","no_answer","statement_request","account_objection","needs_visit"};
+ LinearLayout panel(int bg){
+ LinearLayout parent=body;body=add(new LinearLayout(this));body.setOrientation(1);body.setPadding(dp(13),dp(4),dp(13),dp(14));body.setBackground(shape(bg,17));return parent;}
+ void field(String name){TextView t=label(name,14,muted);t.setTypeface(Typeface.DEFAULT_BOLD);}
+ void metric(String key,String val,int color){
+ LinearLayout row=add(new LinearLayout(this));row.setGravity(Gravity.CENTER_VERTICAL);
+ TextView a=new TextView(this),b=new TextView(this);a.setText(key);b.setText(val);a.setTextSize(15);b.setTextSize(16);a.setTextColor(muted);b.setTextColor(color);b.setTypeface(Typeface.DEFAULT_BOLD);a.setGravity(Gravity.RIGHT);b.setGravity(Gravity.LEFT);
+ row.addView(a,new LinearLayout.LayoutParams(0,-2,1));row.addView(b,new LinearLayout.LayoutParams(0,-2,1));}
+ void tabs(String[] values,int index,java.util.function.IntConsumer pick){
+ LinearLayout r=add(new LinearLayout(this));for(int i=0;i<values.length;i++){int j=i;Button b=small(values[i],-1,index==i,()->pick.accept(j));b.setSelected(i==index);b.setTypeface(Typeface.DEFAULT_BOLD);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i!=0)p.rightMargin=dp(4);r.addView(b,p);}}
+ void report(String day){page=2;start("التقرير اليومي");
+ action("تاريخ التقرير    "+day+"     ▾",false,()->{String[] p=day.split("-");new DatePickerDialog(this,(x,y,m,d)->report(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,d)),Integer.parseInt(p[0]),Integer.parseInt(p[1])-1,Integer.parseInt(p[2])).show();});
+ List<JSONObject> data=rows();int count=0,waiting=0,visits=0;
+ Map<String,BigDecimal[]> sums=new LinkedHashMap<>();
+ for(JSONObject a:data){if(!day.equals(a.optString("date"))||a.optInt("stage")<0)continue;count++;if(a.optInt("stage")==0)waiting++;int k=type(a);if(k==1){visits++;continue;}
+ String cur=a.optString("currency");if(!sums.containsKey(cur)){BigDecimal[] z=new BigDecimal[7];Arrays.fill(z,BigDecimal.ZERO);sums.put(cur,z);}
+ BigDecimal[] v=sums.get(cur);v[k]=v[k].add(num(a.optString("amount")));if(k==0)v[6]=v[6].add(num(a.optString("pending")));}
+ LinearLayout parent=panel(ink);label("الحركات  "+count+"     •     المتابعات  "+visits,18,Color.WHITE);label("بانتظار الإرسال   "+waiting,15,0xffa7edda);body=parent;
+ if(count==0)label("لا توجد حركات في هذا التاريخ. اختر يومًا آخر لعرض تقريره.",16,muted);
+ if(!sums.isEmpty())second();for(String cur:sums.keySet()){
+ BigDecimal[] v=sums.get(cur);BigDecimal actual=v[0].subtract(v[6]).add(v[5]);parent=panel(Color.WHITE);label(cur+"    •    صافي الحركة",15,muted);label(fmt(actual.subtract(v[3]).subtract(v[4])),26,teal);
+ metric("قيمة السندات",fmt(v[0]),ink);metric("المعلّق منها",fmt(v[6]),0xff975109);metric("توريد معلّقات",fmt(v[5]),teal);metric("التحصيل الفعلي",fmt(actual),teal);metric("الإيداعات",fmt(v[3]),ink);metric("المصروفات",fmt(v[4]),ink);metric("الإخلاء",fmt(v[2]),ink);body=parent;}
+ if(count>0){label("الصافي هو التحصيل الفعلي بعد خصم الإيداعات والمصروفات. يُعرض الإخلاء منفصلًا.",14,muted);action("استعراض حركات هذا اليوم",true,()->records(day,false));}
+ }
+ String clean(String value){return digits(value).replace("أ","ا").replace("إ","ا").replace("آ","ا").replace("ى","ي").replace("ـ","").replace(",","").replace("٬","").toLowerCase(Locale.ROOT);}
+ void history(){records("",false);}
+ void records(String day,boolean pending){browse(day,pending,false,"",0,0);}
+ void pendingView(){browse("",false,true,"",0,0);}
+ void browse(String day,boolean pending,boolean debts,String query,int filter,int offset){browse(day,pending,debts,query,filter,offset,0);}
+ void browse(String day,boolean pending,boolean debts,String query,int filter,int offset,int partnerFilter){
+ page=2;start(debts?"المعلّقات":day.isEmpty()?"سجل الحركات":"حركات "+day);
+ if(!day.isEmpty())returnTo=()->report(day);else if(partnerFilter>0)returnTo=()->history();
+ List<JSONObject> data=rows();Map<String,BigDecimal> due=remaining(data);
+ List<JSONObject> exportRows=new ArrayList<>();
+ EditText search=input(debts?"اسم العميل أو رقم السند":"العميل، رقم السند، المبلغ أو البيان");search.setText(query);search.setSelection(query.length());
+ if(debts){tabs(new String[]{"الكل","يمني","سعودي","دولار"},filter,i->browse(day,false,true,search.getText().toString(),i,0,partnerFilter));}
+ else{
+ tabs(new String[]{"كل الحركات","بانتظار الإرسال"},pending?1:0,i->browse(day,i==1,false,search.getText().toString(),filter,0,partnerFilter));
+ String[] list=new String[types.length+1];list[0]="جميع أنواع الحركات";System.arraycopy(types,0,list,1,types.length);Spinner kind=choices(list);kind.setSelection(filter);kind.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){if(i!=filter&&kind.isAttachedToWindow())browse(day,pending,false,search.getText().toString(),i,0,partnerFilter);}public void onNothingSelected(AdapterView<?> p){}});
+ }
+ TextView result=label("",14,muted);Button export=!debts?action(partnerFilter>0?"تنزيل سجل العميل":"تنزيل نتائج البحث",false,()->{}):null;second();LinearLayout container=add(new LinearLayout(this));container.setOrientation(1);
+ if(debts){action("توريد لعدة عملاء",true,()->new Batch(true));label("الأرصدة من سندات هذا الهاتف فقط.",14,muted);}
+ Runnable render=()->{
+ if(container.getParent()!=body)return;
+ String q=clean(search.getText().toString());container.removeAllViews();exportRows.clear();LinearLayout outer=body;body=container;int n=0;Map<String,BigDecimal> totals=new LinkedHashMap<>();
+ for(JSONObject a:data){
+ int k=type(a);String cur=a.optString("currency");BigDecimal left=due.get(a.optString("uuid"));
+ if(partnerFilter>0&&a.optInt("partner")!=partnerFilter)continue;
+ if(debts){if(left==null||left.signum()<=0||filter>0&&!cur.equals(money[filter-1]))continue;}
+ else if(filter>0&&k!=filter-1||pending&&a.optInt("stage")!=0||!day.isEmpty()&&(!day.equals(a.optString("date"))||a.optInt("stage")<0))continue;
+ String ref=a.optString("ref"),who=a.optString("customer"),amount=a.optString("amount");
+ if(!clean(who+" "+ref+" "+amount+" "+a.optString("note")+" "+types[k]+" "+a.optString("date")+" "+cur+" "+(left==null?"":fmt(left))).contains(q))continue;
+ n++;exportRows.add(a);if(debts)totals.put(cur,totals.getOrDefault(cur,BigDecimal.ZERO).add(left));
+ LinearLayout parent=panel(Color.WHITE);LinearLayout card=body;
+ String caption=types[k]+(ref.isEmpty()?"":"   #"+ref);
+ label(caption+"     •     "+a.optString("date"),14,muted);
+ if(!who.isEmpty())label(who,18,ink).setTypeface(Typeface.DEFAULT_BOLD);
+ if(k==1){int pos=Arrays.asList(outcomeKeys).indexOf(a.optString("result"));if(pos>=0)label(outcomes[pos],16,teal);}
+ else metric(debts?"المتبقي":"المبلغ",fmt(debts?left:num(amount))+" "+cur,debts?0xff975109:ink);
+ if(debts){int reason=Arrays.asList(keys).indexOf(a.optString("reason"));if(reason>0)label(reasons[reason],14,muted);}
+ else label(stage(a)+(a.optBoolean("attached")?"   •   صورة":""),14,a.optInt("stage")==0?0xff925515:teal);
+ Runnable open=()->{int y=scroll.getScrollY();String term=search.getText().toString();detail(a);returnTo=()->browse(day,pending,debts,term,filter,y,partnerFilter);};
+ card.setOnClickListener(v->open.run());if(debts)pair("تفاصيل السند",open,"توريد الآن",()->settle(a,left));body=parent;}
+ body=outer;
+ StringBuilder message=new StringBuilder(n==0?(debts&&q.isEmpty()?"لا توجد معلّقات مفتوحة":"لا توجد نتائج مطابقة"):"عدد النتائج   "+n);for(String c:totals.keySet())message.append("    "+fmt(totals.get(c))+" "+c);result.setText(message);
+ };
+ if(export!=null)export.setOnClickListener(v->{render.run();exportRecords(exportRows);});
+ render.run();ScrollView host=scroll;if(offset>0)host.post(()->host.scrollTo(0,offset));
+ search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){}public void onTextChanged(CharSequence t,int a,int b,int c){}public void afterTextChanged(Editable t){search.removeCallbacks(render);search.postDelayed(render,160);}});
+ }
+ void settle(JSONObject a,BigDecimal left){
+ Batch b=new Batch(true);int i=Arrays.asList(money).indexOf(a.optString("currency"));if(i>=0)b.currency.setSelection(i);
+ Line l=b.current;l.who.setText(a.optString("customer"),false);l.ref.setText(a.optString("ref"));l.amount.setText(left.toPlainString());l.amount.selectAll();b.refresh();b.expand(l,l.amount);
+ }
+ void detail(JSONObject a){page=2;start(types[type(a)]);
+ LinearLayout parent=panel(Color.WHITE);label(stage(a),15,teal);if(!a.optString("customer").isEmpty())label(a.optString("customer"),20,ink);
+ metric("التاريخ",a.optString("date"),ink);if(!a.optString("ref").isEmpty())metric("رقم السند",a.optString("ref"),ink);
+ if(type(a)!=1)metric("المبلغ",fmt(num(a.optString("amount")))+" "+a.optString("currency"),ink);
+ if(type(a)==0){int why=Arrays.asList(keys).indexOf(a.optString("reason"));metric("التحصيل الفعلي",fmt(num(a.optString("actual",a.optString("amount")))),teal);metric("المعلّق الأصلي",fmt(num(a.optString("pending"))),ink);
+ if(why>0)metric("السبب",reasons[why],ink);
+ BigDecimal left=remaining(rows()).get(a.optString("uuid"));if(left!=null&&left.signum()>0){metric("المتبقي الآن",fmt(left),0xff935014);action("توريد من هذا السند",true,()->settle(a,left));}}
+ if(type(a)==5){JSONArray splits=a.optJSONArray("allocations");if(splits!=null)for(int j=0;j<splits.length();j++){JSONObject x=splits.optJSONObject(j);metric("سند "+x.optString("ref"),fmt(num(x.optString("amount"))),teal);}}
+ int i=Arrays.asList(outcomeKeys).indexOf(a.optString("result"));if(i>=0)metric("النتيجة",outcomes[i],teal);body=parent;
+ second();if(!a.optString("note").isEmpty()){field("الملاحظات");label(a.optString("note"),17,ink);}
+ JSONObject attachment=a;if(!a.optBoolean("attached")&&!a.optString("batch").isEmpty())for(JSONObject row:rows())if(row.optString("batch").equals(a.optString("batch"))&&row.optBoolean("attached")){attachment=row;break;}
+ action("تنزيل هذا السجل",false,()->exportRecords(Collections.singletonList(a)));
+ if(a.optInt("partner")>0)action("سجل هذا العميل",false,()->browse("",false,false,"",0,0,a.optInt("partner")));
+ if(attachment.optBoolean("attached"))try{field("صورة المستند");byte[] b=android.util.Base64.decode(imageFor(attachment),2);ImageView v=add(new ImageView(this));v.setAdjustViewBounds(true);v.setImageBitmap(BitmapFactory.decodeByteArray(b,0,b.length));}catch(Exception e){toast("تعذّر فتح الصورة");}}
+ void sync(){if(!active()){login();return;}busy=true;ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);foot.addView(progress,0);toast("جارٍ فحص الاتصال");new Thread(()->{
+ String status="تعذّر الاتصال • الحركات محفوظة على الهاتف";
+ try{String t=session.getString("token");
+ if(!getSharedPreferences("imports",0).getBoolean(prefix(),false)){
+ JSONArray old=post("/legacy",new JSONObject(),t).getJSONArray("items");for(int i=0;i<old.length();i++)insertRecord(old.getJSONObject(i),-1);
+ getSharedPreferences("imports",0).edit().putBoolean(prefix(),true).apply();}
+ JSONObject check=post("/check",new JSONObject(),t);
+ if(!check.optBoolean("ready"))status="الجسر متصل • أودو التجريبي غير متاح، لم تُرسل الحركات";
+ else{int n=0,failed=0;
+ for(JSONObject a:rows()){if(a.optInt("stage")!=0)continue;
+ try{String id=a.getString("uuid");a.put("photo",imageFor(a));a.remove("stage");a.remove("attached");
+ JSONObject ack=post("/submit",a,t);int rid=ack.optInt("odoo_id");
+ if(rid<=0||!id.equals(ack.optString("uuid"))||!"draft".equals(ack.optString("state")))throw new IOException();
+ db.execSQL("UPDATE entries SET stage=? WHERE owner=? AND id=? AND stage=0",new Object[]{rid,prefix(),id});n++;
+ }catch(Exception e){failed++;}}
+ status="استلم أودو "+n+" مسودة • تعذّر إرسال "+failed;}
+ }catch(Exception e){}
+ final String message=status;runOnUiThread(()->{busy=false;syncText=message;home();});}).start();}
+ String today(){return new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());}
+ String digits(String s){StringBuilder v=new StringBuilder();for(char c:s.trim().toCharArray())v.append(Character.isDigit(c)?(char)(48+Character.digit(c,10)):c=='٫'?'.':c);return v.toString();}
+ String[] reasons={"اختر سبب التعليق","متبقي لدى العميل","خصم معلق","حوالة / توريد منتظر","فرق سند","تسوية معلقة","أخرى"};
+ String[] keys={"","customer_balance","discount","transfer","difference","settlement","other"};
+ BigDecimal num(String s){String v=digits(s);if(v.isEmpty())return BigDecimal.ZERO;if(!v.matches("[0-9]{1,12}([.][0-9]{1,2})?"))throw new IllegalArgumentException("راجع المبلغ");return new BigDecimal(v);}
+ static BigDecimal heldFromDelivered(BigDecimal gross,BigDecimal delivered){if(delivered.signum()<0||delivered.compareTo(gross)>0)throw new IllegalArgumentException("المورّد يتجاوز قيمة السند");return gross.subtract(delivered);}
+ static int receiptDialogWidth(int screenDp){return Math.max(1,Math.min(700,screenDp-32));}
+ static String csvCell(String v){String t=v.replaceFirst("^[\\p{Z}\\p{Cc}\\p{Cf}]+","");if(v.startsWith("\t")||v.startsWith("\r")||v.startsWith("\n")||!t.isEmpty()&&"=+-@＝＋－＠".indexOf(t.charAt(0))>=0)v="'"+v;return "\""+v.replace("\"","\"\"")+"\"";}
+ class Line{
+ LinearLayout box,fields;TextView summary;Button remove;boolean over;AutoCompleteTextView who;EditText ref,amount,hold,note,delivered;Spinner reason;TextView actual,heading;
+ String customer(){return who.getText().toString().trim();}
+ String reference(){return digits(ref.getText().toString());}
+ }
+ class Batch{
+ Line current;boolean settlement,quick,editingDelivered;AlertDialog editor;List<Line> lines=new ArrayList<>();Map<String,Integer> customers=new LinkedHashMap<>();TextView total;Spinner currency;EditText day;LinearLayout group;
+ String cur(){return money[currency.getSelectedItemPosition()];}
+ List<JSONObject> saved;
+ Batch(boolean mode){this(mode,false);}
+ Batch(boolean mode,boolean single){
+ settlement=mode;quick=single;saved=rows();photo="";
+ LinearLayout homeBody=body;
+ LinearLayout modal=null;
+ ScrollView modalScroll=null;
+ if(quick){
+  modal=new LinearLayout(Main.this);modal.setOrientation(1);modal.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+  modal.setPadding(dp(14),dp(2),dp(14),dp(8));
+  modalScroll=new ScrollView(Main.this);modalScroll.setFillViewport(false);modalScroll.addView(modal);
+  body=modal;page=3;
+ }else{page=3;start(mode?"توريد المعلّقات":"تحصيل جماعي");}
+ JSONArray arr=session.optJSONArray("customers");for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);customers.put(a.optString(1)+" • "+a.optInt(0),a.optInt(0));}
+ LinearLayout top=body;Adaptive dates=add(new Adaptive(265));body=column(dates);field("التاريخ");day=input("تاريخ الدفعة");day.setText(today());day.setTextDirection(View.TEXT_DIRECTION_LTR);day.setTextSize(14);day.setFocusable(false);
+ day.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(Main.this,(x,y,m,z)->{day.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z));refresh();},c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
+ body=column(dates);field("العملة");currency=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});currency.setSelection(chosen);body=top;
+ if(mode)label("اترك رقم السند فارغًا للتوريد من الأقدم أولًا.",14,muted);
+ if(!quick)second();LinearLayout screen=body;if(!quick)body=foot;
+ total=label("",13,ink);total.setBackground(shape(0xffe3f6f0,12));total.setPadding(dp(4),dp(5),dp(4),dp(5));total.setGravity(Gravity.CENTER);total.setTypeface(Typeface.DEFAULT_BOLD);body=screen;
+ 
+ group=add(new LinearLayout(Main.this));group.setOrientation(1);
+ line();currency.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){refresh();}public void onNothingSelected(AdapterView<?> p){}});
+
+ hint=label(quick?"مرفق السند • اختياري":"مرفق الدفعة • اختياري",15,muted);preview=add(new ImageView(Main.this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(160));
+ pictureControls();
+ if(quick){
+  body=homeBody;
+  editor=new AlertDialog.Builder(Main.this).setTitle("سند تحصيل جديد").setView(modalScroll)
+   .setNegativeButton("إلغاء",(d,w)->{}).setPositiveButton("حفظ السند",null).create();
+  editor.setCanceledOnTouchOutside(false);
+  editor.show();
+  editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->commit());
+  Window w=editor.getWindow();w.getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+  w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+  View host=root;Runnable resize=()->{if(!editor.isShowing())return;int available=host.getWidth();float density=getResources().getDisplayMetrics().density;if(available>0)w.setLayout(dp(receiptDialogWidth((int)(available/density))),-2);};
+  host.post(resize);View.OnLayoutChangeListener fit=(v,l,t,r,b,ol,ot,orr,ob)->{if(r-l!=orr-ol)resize.run();};host.addOnLayoutChangeListener(fit);
+  editor.setOnDismissListener(d->{host.removeOnLayoutChangeListener(fit);if(page==3){page=1;photo="";}});
+  return;
+ }
+ body=foot;
+ LinearLayout controls=add(new LinearLayout(Main.this));
+ Button more=small("＋ عميل آخر",-1,true,()->nextLine());Button done=small("مراجعة وحفظ",-1,false,()->review());
+ done.setBackground(shape(teal,12));done.setTextColor(Color.WHITE);
+ for(Button b:new Button[]{more,done}){b.setTextSize(16);b.setTypeface(Typeface.DEFAULT_BOLD);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);if(b==done)lp.rightMargin=dp(8);controls.addView(b,lp);}body=screen;
+ }
+ void review(){
+ if(!valid())return;
+ try{List<JSONObject> data=calculate(true);StringBuilder text=new StringBuilder(day.getText().toString()+"   •   "+cur()+"\n"+total.getText()+"\n");
+ for(JSONObject a:data){text.append("\n").append(a.getString("customer")).append("    ").append(a.getString("ref")).append("\n").append(settlement?"توريد ":"سند ").append(fmt(num(a.getString("amount"))));
+ if(!settlement)text.append("    معلّق ").append(fmt(num(a.getString("pending"))));text.append("\n");}
+ new AlertDialog.Builder(Main.this).setTitle("مراجعة الدفعة").setMessage(text.toString()).setNegativeButton("تعديل",null).setPositiveButton("حفظ على الجهاز",(d,w)->commit()).show();
+ }catch(Exception e){toast("راجع بيانات الدفعة");}
+ }
+ void nextLine(){if(!valid())return;line();Line next=current;expand(next,next.who);next.who.post(()->{if(next==current&&next.who.isAttachedToWindow())next.who.performClick();});}
+ void expand(Line selected,View target){
+ current=selected;
+ for(Line x:lines){boolean open=x==selected;x.fields.setVisibility(open?0:8);x.summary.setVisibility(open?8:0);
+ x.summary.setText(x.customer()+"   •   "+x.reference()+"\n"+x.amount.getText()+" "+cur()+"     تعديل");
+ x.heading.setTextColor(open?teal:muted);}
+ target.requestFocus();target.post(()->{if(target.isAttachedToWindow())target.requestRectangleOnScreen(new Rect(0,0,target.getWidth(),target.getHeight()+dp(12)),true);});
+ }
+ boolean problem(Line l,TextView field,String msg){expand(l,field);field.setError(msg);toast(msg);return false;}
+ boolean valid(){
+ Set<String> used=new HashSet<>();for(JSONObject a:saved)if(type(a)==0&&cur().equals(a.optString("currency"))&&a.optInt("stage")>=0)used.add(a.optString("ref"));
+ refresh();for(Line l:lines){
+ if(!customers.containsKey(l.customer())){expand(l,l.who);l.who.post(()->l.who.performClick());return false;}
+ if(!settlement&&l.reference().isEmpty())return problem(l,l.ref,"أدخل رقم السند");
+ if(!settlement&&!used.add(l.reference()))return problem(l,l.ref,"رقم السند مكرر في هذه العملة");
+ if(l.reference().length()>80)return problem(l,l.ref,"اختصر رقم السند");
+ if(l.note.length()>1000)return problem(l,l.note,"اختصر الملاحظة");
+ BigDecimal amt,held;
+ try{amt=num(l.amount.getText().toString());if(amt.signum()<=0)throw new Exception();}catch(Exception e){return problem(l,l.amount,"أدخل مبلغًا موجبًا بمنزلتين عشريتين كحد أقصى");}
+ try{held=num(l.hold.getText().toString());}catch(Exception e){return problem(l,l.hold,"راجع المبلغ المعلّق");}
+ if(quick){try{if(heldFromDelivered(amt,num(l.delivered.getText().toString())).compareTo(held)!=0)return problem(l,l.delivered,"راجع المبلغ المورّد");}catch(Exception ex){return problem(l,l.delivered,"المبلغ المورّد يجب ألا يتجاوز قيمة السند");}}
+ if(held.compareTo(amt)>0)return problem(l,l.hold,"المعلّق يتجاوز قيمة السند");
+ if(held.signum()>0&&l.reason.getSelectedItemPosition()==0){expand(l,l.reason);l.reason.post(()->l.reason.performClick());toast("حدد سبب التعليق");return false;}
+ if(settlement&&l.over)return problem(l,l.amount,"راجع الرصيد المتاح لهذا العميل والسند");
+ }
+ return true;
+ }
+ TextWatcher watch=new TextWatcher(){public void beforeTextChanged(CharSequence t,int a,int b,int c){}public void onTextChanged(CharSequence t,int a,int b,int c){}public void afterTextChanged(Editable t){refresh();}};
+ void line(){
+ LinearLayout main=body;Line l=new Line();l.box=new LinearLayout(Main.this);l.box.setOrientation(1);group.addView(l.box,new LinearLayout.LayoutParams(-1,-2));body=l.box;
+ l.box.setBackground(shape(Color.WHITE,16));l.box.setPadding(dp(10),dp(6),dp(10),dp(13));
+ ((LinearLayout.LayoutParams)l.box.getLayoutParams()).topMargin=dp(9);
+ l.heading=label("",16,teal);l.heading.setTypeface(Typeface.DEFAULT_BOLD);
+ l.summary=action("",false,()->expand(l,l.who));l.summary.setVisibility(8);
+ l.heading.setOnClickListener(v->expand(l,l.who));
+ l.fields=add(new LinearLayout(Main.this));l.fields.setOrientation(1);body=l.fields;
+ 
+ label("العميل",14,muted);l.who=add(new AutoCompleteTextView(Main.this));style(l.who,Color.WHITE,ink);l.who.setHint("اختر العميل  ▾");l.who.setThreshold(1);l.who.setSingleLine(true);l.who.setEllipsize(TextUtils.TruncateAt.END);
+ l.who.setAdapter(new ArrayAdapter<String>(Main.this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(customers.keySet())));l.who.setFocusable(false);l.who.setOnClickListener(v->pickCustomer(l.who,customers.keySet(),()->{l.ref.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(l.ref,0);}));
+ label(settlement?"رقم السند المعلّق":"رقم السند",14,muted);l.ref=input(settlement?"فارغ للأقدم":"رقم السند اليدوي");
+ LinearLayout fields=body;Adaptive amounts=add(new Adaptive(240));body=column(amounts);label(settlement?"مبلغ التوريد":"قيمة السند",14,muted);l.amount=input("0");l.amount.setInputType(8194);
+ if(!settlement){body=column(amounts);label("المعلّق",14,muted);}l.hold=input("0");l.hold.setInputType(8194);
+ body=fields;
+ if(quick){label("المبلغ المورّد من هذا السند",14,muted);l.delivered=input("0");l.delivered.setInputType(8194);}
+ l.reason=choices(reasons);l.reason.setVisibility(8);if(settlement)l.hold.setVisibility(8);
+ l.actual=label("",16,teal);style(l.actual,0xffe4f6ee,teal);l.actual.setTextSize(15);l.note=input("ملاحظات اختيارية");
+ l.who.setOnItemClickListener((p,v,i,id)->{l.ref.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(l.ref,0);});
+ l.who.setImeOptions(5);l.ref.setImeOptions(5);l.amount.setImeOptions(5);l.hold.setImeOptions(5);l.note.setImeOptions(6);l.note.setImeActionLabel("عميل آخر",6);
+ l.ref.setOnEditorActionListener((v,id,e)->{if(id!=5)return false;l.amount.requestFocus();return true;});
+ l.amount.setOnEditorActionListener((v,id,e)->{if(id!=5)return false;(settlement?l.note:l.hold).requestFocus();return true;});
+ l.note.setOnEditorActionListener((v,id,e)->{if(id!=6)return false;if(quick)commit();else nextLine();return true;});
+ if(quick)l.note.setImeActionLabel("حفظ السند",6);
+ 
+ Button remove=action("حذف هذا البند",false,()->{if(lines.size()==1){toast("أبقِ بندًا واحدًا على الأقل");return;}new AlertDialog.Builder(Main.this).setMessage("حذف البند من الدفعة؟").setPositiveButton("حذف",(d,w)->{lines.remove(l);group.removeView(l.box);refresh();Line last=lines.get(lines.size()-1);expand(last,last.who);}).setNegativeButton("إلغاء",null).show();});
+ l.remove=remove;remove.setTextColor(0xffa52b36);body=main;lines.add(l);current=l;
+ for(EditText e:new EditText[]{l.who,l.ref,l.amount,l.hold})e.addTextChangedListener(watch);
+ if(quick)l.delivered.addTextChangedListener(new TextWatcher(){
+  public void beforeTextChanged(CharSequence t,int a,int c,int f){}public void onTextChanged(CharSequence t,int a,int b,int c){}
+  public void afterTextChanged(Editable t){if(editingDelivered||!l.delivered.hasFocus())return;
+   editingDelivered=true;try{BigDecimal held=heldFromDelivered(num(l.amount.getText().toString()),num(t.toString()));l.hold.setText(held.toPlainString());l.delivered.setError(null);}
+   catch(Exception e){l.delivered.setError("راجع المبلغ المورّد");}finally{editingDelivered=false;}
+  }});
+ refresh();
+ }
+ List<JSONObject> eligible(Line l){
+ List<JSONObject> out=new ArrayList<>();Integer partner=customers.get(l.customer());if(partner==null)return out;
+ for(int i=saved.size()-1;i>=0;i--){JSONObject a=saved.get(i);if(type(a)==0&&a.optInt("stage")>=0&&a.optInt("partner")==partner&&cur().equals(a.optString("currency"))&&a.optString("date").compareTo(day.getText().toString())<=0&&(l.reference().isEmpty()||l.reference().equals(a.optString("ref"))))out.add(a);}
+ Collections.sort(out,(a,b)->a.optString("date").compareTo(b.optString("date")));return out;
+ }
+ void refresh(){for(Line e:lines)e.remove.setVisibility(lines.size()==1?8:0);try{calculate(false);for(Line x:lines)if(x!=current)x.summary.setText(x.customer()+"   •   "+x.reference()+"\n"+x.amount.getText()+" "+cur()+"     تعديل");}catch(Exception e){total.setText("راجع المبالغ المدخلة");}}
+ List<JSONObject> calculate(boolean strict)throws Exception{
+ String batch=UUID.randomUUID().toString();Set<String> refs=new HashSet<>();Map<String,BigDecimal> rem=remaining(saved);List<JSONObject> result=new ArrayList<>();
+ for(JSONObject a:saved)if(type(a)==0&&cur().equals(a.optString("currency"))&&a.optInt("stage")>=0)refs.add(a.optString("ref"));
+ BigDecimal gross=BigDecimal.ZERO,pending=BigDecimal.ZERO;int i=0;
+ for(Line l:lines){
+ String tag="البند "+(++i);l.heading.setText(tag);String ref=l.reference();Integer partner=customers.get(l.customer());BigDecimal amount=num(l.amount.getText().toString()),hold=num(l.hold.getText().toString());
+ if(strict&&(partner==null||amount.signum()<=0||(!settlement&&ref.isEmpty())))throw new IllegalArgumentException(tag+" • اختر العميل وأكمل السند والمبلغ");
+ if(strict&&(ref.length()>80||l.note.length()>1000))throw new IllegalArgumentException(tag+" • اختصر المرجع أو الملاحظات");
+ BigDecimal net=amount.subtract(hold);JSONArray allocations=new JSONArray();
+ if(quick&&!editingDelivered&&l.delivered.getError()==null&&net.signum()>=0){
+  String v=net.stripTrailingZeros().toPlainString();
+  if(!v.equals(l.delivered.getText().toString())){
+   editingDelivered=true;try{l.delivered.setText(v);l.delivered.setError(null);}finally{editingDelivered=false;}
+  }
+ }
+ if(settlement){
+ BigDecimal left=amount,available=BigDecimal.ZERO;
+ for(JSONObject a:eligible(l)){String id=a.optString("uuid");BigDecimal v=rem.get(id);if(v.signum()<=0)continue;available=available.add(v);BigDecimal take=v.min(left);if(take.signum()>0){allocations.put(new JSONObject().put("source",id).put("ref",a.optString("ref")).put("amount",take.toPlainString()));rem.put(id,v.subtract(take));left=left.subtract(take);}}
+ l.over=left.signum()>0;l.actual.setText("المتاح "+fmt(available)+"   •   "+(left.signum()>0?"المبلغ أكبر من المعلّق":"المتبقي "+fmt(available.subtract(amount))));
+ if(strict&&left.signum()>0)throw new IllegalArgumentException(tag+" • المبلغ يتجاوز المعلّق المتاح");
+ }else{
+ l.reason.setVisibility(hold.signum()>0?0:8);
+ boolean dup=!ref.isEmpty()&&!refs.add(ref);
+ l.actual.setText(dup?"رقم السند مكرر":net.signum()<0?"المعلّق أكبر من السند":"التحصيل الفعلي   "+fmt(net)+" "+cur());
+ if(strict&&(dup||net.signum()<0||hold.signum()>0&&l.reason.getSelectedItemPosition()==0))throw new IllegalArgumentException(tag+" • "+(dup?"رقم مكرر":net.signum()<0?"راجع المعلّق":"حدد سبب التعليق"));
+ }
+ gross=gross.add(amount);pending=pending.add(hold);
+ if(strict)result.add(new JSONObject().put("uuid",UUID.randomUUID().toString()).put("batch",batch).put("line",i).put("kind",codes[settlement?5:0]).put("date",day.getText().toString()).put("currency",cur()).put("partner",partner).put("customer",l.customer()).put("amount",amount.toPlainString()).put("ref",ref).put("note",l.note.getText().toString()).put("pending",hold.toPlainString()).put("reason",hold.signum()>0?keys[l.reason.getSelectedItemPosition()]:"").put("actual",net.toPlainString()).put("allocations",allocations).put("mode",settlement?(ref.isEmpty()?"fifo":"specific"):"").put("photo",i==1?photo:""));
+ }
+ total.setText((lines.size()==1?"بند واحد":lines.size()+" بنود")+"  •  "+(settlement?"توريد ":"الفعلي ")+fmt(gross.subtract(pending))+" "+cur()+(settlement?"":"\nالسندات "+fmt(gross)+"   |   المعلّق "+fmt(pending)));
+ return result;
+ }
+ void commit(){
+ if(!active()){toast("انتهت الجلسة");return;}
+ if(!valid())return;try{List<JSONObject> data=calculate(true);db.beginTransaction();try{for(JSONObject a:data)insertRecord(a,0);db.setTransactionSuccessful();}finally{db.endTransaction();}chosen=currency.getSelectedItemPosition();if(quick){editor.dismiss();report(day.getText().toString());toast("حُفظ السند في السجل");}else{home();toast("حُفظت الدفعة • "+data.size()+" بنود");}}
+ catch(IllegalArgumentException e){toast(e.getMessage());}catch(Exception e){toast("تعذّر حفظ الدفعة");}
+ }
+ }
+ Map<String,BigDecimal> remaining(List<JSONObject> saved){Map<String,BigDecimal> m=new HashMap<>();for(JSONObject a:saved)if(a.optInt("stage")>=0&&type(a)==0)m.put(a.optString("uuid"),num(a.optString("pending")));
+ for(JSONObject a:saved)if(a.optInt("stage")>=0&&type(a)==5){JSONArray ar=a.optJSONArray("allocations");if(ar!=null)for(int i=0;i<ar.length();i++){JSONObject p=ar.optJSONObject(i);String id=p.optString("source");if(m.containsKey(id))m.put(id,m.get(id).subtract(num(p.optString("amount"))));}}return m;}
+
+ void form(int k){page=3;photo="";start(types[k]);JSONArray customers=session.optJSONArray("customers");Map<String,Integer> ids=new LinkedHashMap<>();
+ LinearLayout parent=panel(Color.WHITE);if(k==1)field("العميل");AutoCompleteTextView who=add(new AutoCompleteTextView(this));style(who,Color.WHITE,ink);who.setHint("ابحث عن العميل بالاسم أو الرقم");who.setThreshold(1);
+ if(k<2){for(int i=0;i<customers.length();i++){JSONArray a=customers.optJSONArray(i);ids.put(a.optString(1)+" • "+a.optInt(0),a.optInt(0));}who.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,new ArrayList<String>(ids.keySet())));}else who.setVisibility(8);
+ if(k==1){who.setFocusable(false);who.setOnClickListener(v->pickCustomer(who,ids.keySet(),()->{}));}field(k==1?"تاريخ المتابعة":"تاريخ الحركة");EditText date=input("تاريخ الحركة");date.setText(today());date.setFocusable(false);date.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(this,(x,y,m,z)->date.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z)),c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
+ if(k>=3)field(k==4?"رقم سند المصروف":"رقم سند الإيداع");EditText ref=input(k==0?"رقم سند التحصيل":"رقم المستند");if(k==1||k==2)ref.setVisibility(8);
+ body=parent;second();LinearLayout lastPanel=panel(Color.WHITE);if(k!=1)field("العملة");Spinner cur=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});cur.setSelection(chosen);if(k!=1)field(k==2?"مبلغ الإخلاء":k==3?"المبلغ المودع":"قيمة المصروف");EditText amount=input("المبلغ");amount.setInputType(8194);if(k==1){cur.setVisibility(8);amount.setVisibility(8);}
+ if(k==1)field("نتيجة المتابعة");Spinner result=choices(outcomes);if(k!=1)result.setVisibility(8);
+ field(k==4?"تفاصيل المصروف":"الملاحظات");EditText note=input(k==4?"بيان المصروف والجهة":"ملاحظات");note.setSingleLine(false);note.setMinLines(2);body=lastPanel;
+ hint=label(k>=2?"صورة المستند مطلوبة":"صورة اختيارية",15,muted);preview=add(new ImageView(this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(170));
+ pictureControls();
+ LinearLayout screen=body;body=foot;action("حفظ "+types[k]+" على الجهاز",true,()->{if(!active()){toast("انتهت الجلسة");return;}try{
+ String customer=who.getText().toString(),r=digits(ref.getText().toString()),a=digits(amount.getText().toString()),n=note.getText().toString().trim();
+ if(k<2&&!ids.containsKey(customer)){who.performClick();return;}
+ if((k==0||k>=3)&&r.isEmpty()||k==4&&n.isEmpty()||k>=2&&photo.isEmpty()){if((k==0||k>=3)&&r.isEmpty()){ref.requestFocus();ref.setError("أدخل الرقم");}else if(k==4&&n.isEmpty()){note.requestFocus();note.setError("أدخل البيان");}else{hint.setTextColor(0xffb72828);hint.setText("أرفق صورة المستند للحفظ");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}return;}
+ if(k!=1&&(!a.matches("[0-9]{1,12}([.][0-9]{1,2})?")||new BigDecimal(a).signum()<=0)){amount.requestFocus();amount.setError("راجع المبلغ");return;}
+ if(r.length()>80||n.length()>1000){toast("اختصر المرجع أو الملاحظات");return;}
+ String currency=k==1?"":money[cur.getSelectedItemPosition()];
+ if(k==0)for(JSONObject b:rows()){if("receipt".equals(b.optString("kind"))&&r.equals(b.optString("ref"))&&currency.equals(b.optString("currency"))){toast("السند محفوظ مسبقًا");return;}}
+ String id=UUID.randomUUID().toString();JSONObject data=new JSONObject().put("uuid",id).put("date",date.getText().toString()).put("kind",codes[k]).put("partner",k<2?ids.get(customer).intValue():0).put("customer",customer).put("amount",a).put("currency",currency).put("ref",r).put("note",n).put("photo",photo).put("result",k==1?new String[]{"payment_promise","no_answer","statement_request","account_objection","needs_visit"}[result.getSelectedItemPosition()]:"");
+ insertRecord(data,0);if(k!=1)chosen=cur.getSelectedItemPosition();home();toast("حُفظت المسودة محليًا");}catch(Exception e){toast("تعذّر الحفظ، راجع البيانات والمساحة");}});
+ body=screen;}
+ Button removePicture;
+ void pictureControls(){
+ String hintText=hint.getText().toString();
+ action("اختيار صورة من الهاتف",false,()->startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"),9));
+ removePicture=action("إزالة الصورة",false,()->{photo="";preview.setImageDrawable(null);hint.setText(hintText);hint.setTextColor(muted);removePicture.setVisibility(8);});
+ removePicture.setTextColor(0xffaa3540);removePicture.setVisibility(8);
+ }
+ String pendingCsv;
+ void exportRecords(List<JSONObject> rows){
+ if(!active())return;
+ if(rows.isEmpty()){toast("لا توجد سجلات للتنزيل");return;}
+ StringBuilder csv=new StringBuilder("\uFEFF");
+ csvLine(csv,"نوع الحركة","العميل","رقم المستند","التاريخ","العملة","المبلغ","المعلّق","التحصيل الفعلي","توريد المعلّقات","حالة المزامنة","ملاحظات");
+ for(JSONObject a:rows){
+ int k=type(a);if(k<0)continue;String gross=a.optString("amount");
+ String net=k==0?num(gross).subtract(num(a.optString("pending"))).toPlainString():"";
+ csvLine(csv,types[k],a.optString("customer"),a.optString("ref"),a.optString("date"),a.optString("currency"),gross,k==0?a.optString("pending","0"):"",net,k==5?gross:"",stage(a),a.optString("note"));}
+ pendingCsv=csv.toString();
+ try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"ميدان-"+today()+".csv"),91);}
+ catch(ActivityNotFoundException e){pendingCsv=null;toast("لا يوجد تطبيق لحفظ الملف");}
+ }
+ void csvLine(StringBuilder out,String... values){for(int i=0;i<values.length;i++){if(i>0)out.append(',');out.append(csvCell(values[i]));}out.append("\r\n");}
+ protected void onActivityResult(int request,int status,Intent data){super.onActivityResult(request,status,data);
+ if(request==91){String csv=pendingCsv;pendingCsv=null;if(status==RESULT_OK&&data!=null&&csv!=null&&active())try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException();out.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));out.flush();toast("حُفظ ملف السجل");}catch(Exception e){toast("تعذّر تنزيل السجل");}return;}if(request==77&&status==RESULT_OK&&data!=null){activate(data);return;}if(page!=3||status!=RESULT_OK||data==null)return;try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;try(InputStream i=getContentResolver().openInputStream(data.getData())){BitmapFactory.decodeStream(i,null,o);}o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;Bitmap b;try(InputStream i=getContentResolver().openInputStream(data.getData())){b=BitmapFactory.decodeStream(i,null,o);}ByteArrayOutputStream buf=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,84,buf);if(buf.size()>3000000)throw new IOException();photo=android.util.Base64.encodeToString(buf.toByteArray(),2);preview.setImageBitmap(b);hint.setTextColor(teal);hint.setText("تم إرفاق الصورة");removePicture.setVisibility(0);}catch(Exception e){toast("تعذّر قراءة الصورة");}}
+ public void onBackPressed(){if(busy)return;if(page==3)new AlertDialog.Builder(this).setMessage("تجاهل الإدخال الحالي؟").setPositiveButton("تجاهل",(d,w)->home()).setNegativeButton("متابعة",null).show();else if(page==2&&returnTo!=null)returnTo.run();else if(page==2)home();else finish();}
+}

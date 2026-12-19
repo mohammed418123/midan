@@ -1,0 +1,47 @@
+name: بناء وتوقيع ميدان
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: تجهيز أدوات أندرويد بنفس ترتيب build.sh
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          mkdir -p /tmp/sdk
+          ln -s "$ANDROID_HOME/platforms/android-35" /tmp/sdk/android-35
+          ln -s "$ANDROID_HOME/build-tools/35.0.0" /tmp/sdk/android-15
+          curl -sSfL -o /tmp/sdk/ecj.jar https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar
+      - name: فك مفتاح التوقيع من أسرار المستودع
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MIDAN_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.MIDAN_KEYSTORE_PASS }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "::error::أضف السر MIDAN_KEYSTORE_BASE64"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/sign"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/sign/midan.p12"
+          printf '%s' "$KEYSTORE_PASS" > "$RUNNER_TEMP/sign/pass"
+      - name: البناء والتوقيع
+        run: |
+          mkdir -p dist
+          SIGN_DIR="$RUNNER_TEMP/sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh | tee dist/certs.txt
+          rm -rf "$RUNNER_TEMP/sign"
+      - name: التحقق من بصمة التوقيع
+        env:
+          EXPECTED: ${{ vars.MIDAN_CERT_SHA256 }}
+        run: |
+          if [ -n "$EXPECTED" ]; then grep -qi "SHA-256 digest: $EXPECTED" dist/certs.txt || { echo "::error::بصمة التوقيع لا تطابق النسخة المثبتة على الهاتف"; exit 1; }; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: Midan-apk, path: dist/*.apk }
+      - name: نشر إصدار عند وسم v*
+        if: startsWith(github.ref, 'refs/tags/v')
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" dist/*.apk --title "ميدان $GITHUB_REF_NAME" --notes "نسخة موقعة"

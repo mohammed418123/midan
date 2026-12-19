@@ -1,0 +1,8 @@
+# أسرار التوقيع لا ترفع أبداً
+*.p12
+*.jks
+*.keystore
+pass
+signing/
+*.apk
+__pycache__/
