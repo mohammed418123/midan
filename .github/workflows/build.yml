@@ -41,8 +41,9 @@ jobs:
         run: |
           test -n "$KEYSTORE_BASE64" -a -n "$KEYSTORE_PASS" || { echo "::error::أضف السرّين MIDAN_KEYSTORE_BASE64 و MIDAN_KEYSTORE_PASS"; exit 1; }
           sign="$RUNNER_TEMP/sign"; mkdir -p "$sign" dist
-          echo "$KEYSTORE_BASE64" | base64 -d > "$sign/midan.p12"
-          printf '%s' "$KEYSTORE_PASS" > "$sign/pass"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 -d > "$sign/midan.p12" 2>/dev/null || { echo "::error::قيمة السر MIDAN_KEYSTORE_BASE64 غير صحيحة (طولها ${#KEYSTORE_BASE64} حرفًا، المتوقع 4596)"; exit 1; }
+          printf '%s' "$KEYSTORE_PASS" | tr -d ' \r\n\t' > "$sign/pass"
+          keytool -list -storetype PKCS12 -keystore "$sign/midan.p12" -storepass:file "$sign/pass" >/dev/null 2>&1 || { echo "::error::المفتاح أو كلمة السر لا يتطابقان (طول كلمة السر ${#KEYSTORE_PASS}، المتوقع 32)"; exit 1; }
           SIGN_DIR="$sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh > build.log 2>&1 || { tail -c 3000 build.log | while IFS= read -r l; do echo "::error::$l"; done; rm -rf "$sign"; exit 1; }
           cat build.log
           rm -rf "$sign"
