@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: قراءة رقم الإصدار
         id: v
         run: |
@@ -21,13 +21,14 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"; echo "code=$code" >> "$GITHUB_OUTPUT"
           if gh release view "v$name" >/dev/null 2>&1; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "الإصدار v$name منشور مسبقًا، ارفع رقم الإصدار لنشر تحديث"; fi
         env: { GH_TOKEN: '${{ github.token }}' }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         if: steps.v.outputs.skip != '1'
         with: { distribution: temurin, java-version: '21' }
       - name: تجهيز أدوات أندرويد
         if: steps.v.outputs.skip != '1'
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null || { echo "::error::فشل تنزيل أدوات أندرويد"; exit 1; }
+          ls "$ANDROID_HOME/build-tools/35.0.0/d8" "$ANDROID_HOME/platforms/android-35/android.jar" || { echo "::error::أدوات أندرويد ناقصة"; exit 1; }
           mkdir -p /tmp/sdk
           ln -s "$ANDROID_HOME/platforms/android-35" /tmp/sdk/android-35
           ln -s "$ANDROID_HOME/build-tools/35.0.0" /tmp/sdk/android-15
@@ -42,7 +43,8 @@ jobs:
           sign="$RUNNER_TEMP/sign"; mkdir -p "$sign" dist
           echo "$KEYSTORE_BASE64" | base64 -d > "$sign/midan.p12"
           printf '%s' "$KEYSTORE_PASS" > "$sign/pass"
-          SIGN_DIR="$sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh
+          SIGN_DIR="$sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh > build.log 2>&1 || { tail -c 3000 build.log | while IFS= read -r l; do echo "::error::$l"; done; rm -rf "$sign"; exit 1; }
+          cat build.log
           rm -rf "$sign"
       - name: نشر الإصدار
         if: steps.v.outputs.skip != '1'
