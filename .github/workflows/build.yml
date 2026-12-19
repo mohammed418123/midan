@@ -36,14 +36,26 @@ jobs:
       - name: البناء والتوقيع
         if: steps.v.outputs.skip != '1'
         env:
-          KEYSTORE_BASE64: ${{ secrets.MIDAN_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.MIDAN_KEYSTORE_PASS }}
+          SIGNING_KEY: ${{ secrets.MIDAN_SIGNING_KEY }}
         run: |
-          test -n "$KEYSTORE_BASE64" -a -n "$KEYSTORE_PASS" || { echo "::error::أضف السرّين MIDAN_KEYSTORE_BASE64 و MIDAN_KEYSTORE_PASS"; exit 1; }
+          key=$(printf '%s' "$SIGNING_KEY" | tr -d ' \r\n\t')
+          [[ "$key" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "::error::قيمة السر MIDAN_SIGNING_KEY غير صحيحة (طولها ${#key} حرفًا، المتوقع 64)"; exit 1; }
+          pip install -q cryptography
           sign="$RUNNER_TEMP/sign"; mkdir -p "$sign" dist
-          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 -d > "$sign/midan.p12" 2>/dev/null || { echo "::error::قيمة السر MIDAN_KEYSTORE_BASE64 غير صحيحة (طولها ${#KEYSTORE_BASE64} حرفًا، المتوقع 4596)"; exit 1; }
-          printf '%s' "$KEYSTORE_PASS" | tr -d ' \r\n\t' > "$sign/pass"
-          keytool -list -storetype PKCS12 -keystore "$sign/midan.p12" -storepass:file "$sign/pass" >/dev/null 2>&1 || { echo "::error::المفتاح أو كلمة السر لا يتطابقان (طول كلمة السر ${#KEYSTORE_PASS}، المتوقع 32)"; exit 1; }
+          KEY="$key" SIGN="$sign" python3 - <<'PY'
+          import os, secrets
+          from cryptography import x509
+          from cryptography.hazmat.primitives.asymmetric import ec
+          from cryptography.hazmat.primitives.serialization import pkcs12, BestAvailableEncryption
+          k = ec.derive_private_key(int(os.environ["KEY"], 16), ec.SECP256R1())
+          c = x509.load_pem_x509_certificate(open("midan-cert.pem", "rb").read())
+          if c.public_key().public_numbers() != k.public_key().public_numbers():
+              raise SystemExit("::error::المفتاح لا يطابق شهادة midan-cert.pem")
+          pw = secrets.token_urlsafe(24)
+          d = os.environ["SIGN"]
+          open(d + "/pass", "w").write(pw)
+          open(d + "/midan.p12", "wb").write(pkcs12.serialize_key_and_certificates(b"midan", k, c, None, BestAvailableEncryption(pw.encode())))
+          PY
           SIGN_DIR="$sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh > build.log 2>&1 || { tail -c 3000 build.log | while IFS= read -r l; do echo "::error::$l"; done; rm -rf "$sign"; exit 1; }
           cat build.log
           rm -rf "$sign"
