@@ -18,7 +18,8 @@ import java.math.*;
 import org.json.*;
 public class Main extends Activity {
  static final String API="https://wkfwcvcyxxqhfowudsmv.supabase.co/rest/v1/rpc/field_api"; // HTTPS gateway, empty for isolated demo
- boolean demo=API.isEmpty(),busy;
+ static final String REL="https://github.com/mohammed418123/midan/releases/"; // التحديثات من إصدارات جيت هاب
+ boolean demo=API.isEmpty(),busy,checked;
  int ink=0xff153549,teal=0xff00695e,muted=0xff476274;
  LinearLayout body; JSONObject session; SecretKey key;
  String[] types={"سند تحصيل","متابعة ميدانية","إخلاء يومي","سند إيداع","مصروف","توريد معلّق"};
@@ -162,7 +163,31 @@ public class Main extends Activity {
  String t=scan.nextLine().trim();if(!t.matches("[0-9a-f]{64}"))throw new IOException();
  busy=true;toast("جارٍ التحقق من التفعيل");new Thread(()->{try{JSONObject res=post("/login",new JSONObject(),t);res.put("token",t);runOnUiThread(()->{busy=false;try{enter(res);}catch(Exception e){toast("تعذّر حفظ الجلسة");}});}catch(Exception e){runOnUiThread(()->{busy=false;toast("تحقق من اتصال الإنترنت وملف التفعيل");});}}).start();
  }catch(Exception e){toast("اختر ملف التفعيل الصحيح");}}
+ byte[] fetch(String url,int max)throws IOException{
+ for(int hop=0;hop<6;hop++){if(!url.startsWith("https://"))throw new IOException();HttpURLConnection h=(HttpURLConnection)new URL(url).openConnection();try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(15000);h.setReadTimeout(60000);h.setRequestProperty("Accept","application/octet-stream");int c=h.getResponseCode();
+ if(c>=300&&c<400){url=new URL(new URL(url),h.getHeaderField("Location")).toString();continue;}
+ if(c!=200)throw new IOException("HTTP "+c);ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[65536];int n;try(InputStream in=h.getInputStream()){while((n=in.read(b))>0){o.write(b,0,n);if(o.size()>max)throw new IOException();}}return o.toByteArray();}finally{h.disconnect();}}
+ throw new IOException();}
+ void update(boolean quiet){
+ if(busy)return;busy=true;if(!quiet)toast("جارٍ التحقق من التحديثات");
+ new Thread(()->{try{
+ int current=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
+ JSONObject r=new JSONObject(new String(fetch(REL+"latest/download/latest.json",65536),"UTF-8"));
+ int code=r.getInt("code");String url=r.getString("apk"),sum=r.getString("sha256");
+ if(code<=current){runOnUiThread(()->{busy=false;if(!quiet)toast("لديك أحدث إصدار");});return;}
+ if(!url.startsWith(REL+"download/"))throw new IOException();
+ runOnUiThread(()->{if(!quiet)toast("جارٍ تنزيل التحديث");});
+ byte[] bytes=fetch(url,80<<20);
+ StringBuilder hex=new StringBuilder();for(byte x:MessageDigest.getInstance("SHA-256").digest(bytes))hex.append(String.format("%02x",x));
+ if(!hex.toString().equalsIgnoreCase(sum))throw new IOException();
+ File f=new File(getCacheDir(),"Midan.apk");try(FileOutputStream out=new FileOutputStream(f)){out.write(bytes);}
+ android.content.pm.PackageInfo p=getPackageManager().getPackageArchiveInfo(f.getPath(),64),me=getPackageManager().getPackageInfo(getPackageName(),64);
+ if(p==null||!getPackageName().equals(p.packageName)||p.versionCode!=code||p.signatures==null||p.signatures.length!=1||!Arrays.equals(me.signatures,p.signatures)){f.delete();throw new IOException();}
+ String notes=r.optString("notes","");
+ runOnUiThread(()->{busy=false;new AlertDialog.Builder(this).setTitle("تحديث ميدان "+p.versionName).setMessage((notes.isEmpty()?"":notes+"\n\n")+"تم تنزيل التحديث والتحقق من توقيعه. سجلاتك تبقى كما هي.").setNegativeButton("لاحقًا",null).setPositiveButton("تثبيت الآن",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFile.URI,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}catch(Exception e){toast("تعذّر فتح المثبّت");}}).show();});
+ }catch(Exception e){runOnUiThread(()->{busy=false;if(!quiet)toast("تعذّر التحقق من التحديث. تأكد من الإنترنت");});}}).start();}
  void remote(boolean update){
+ if(update){update(false);return;}
  busy=true;toast(update?"جارٍ التحقق من التحديثات":"جارٍ تحميل السجل");
  new Thread(()->{try{
  int current=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
@@ -230,7 +255,7 @@ public class Main extends Activity {
  BigDecimal actual=v[0].subtract(hold).add(v[5]);result.append("\n\n"+cur+"    •    التحصيل الفعلي "+fmt(actual)+"\nالسندات "+fmt(v[0])+"   |   المعلّق "+fmt(hold)+"\nتوريد معلّقات "+fmt(v[5])+"\nإيداع "+fmt(v[3])+"    |    مصروف "+fmt(v[4]));
  if(full)result.append("\nإخلاء "+fmt(v[2])+"    |    صافي الحركة "+fmt(actual.subtract(v[3]).subtract(v[4])));}
  return result.toString();}
- void home(){if(!active()){login();return;}page=1;photo="";preview=null;start("ميدان");
+ void home(){if(!active()){login();return;}if(!checked){checked=true;update(true);}page=1;photo="";preview=null;start("ميدان");
  for(String f:queue())try{insertRecord(read(f),0);}catch(Exception e){label("تعذّر استيراد مسودة قديمة، احتفظ بالنسخة.",15,ink);}
  List<JSONObject> all=rows();int pending=0;for(JSONObject a:all)if(a.optInt("stage")==0)pending++;
  dashboard(all,pending);

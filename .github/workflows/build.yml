@@ -1,47 +1,60 @@
-name: بناء وتوقيع ميدان
+name: بناء ونشر ميدان
+# كل دفع إلى main برقم إصدار جديد في AndroidManifest.xml ينشئ إصدارًا موقّعًا،
+# والتطبيق على الهاتف يجده تلقائيًا من latest.json.
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: write
+concurrency: release
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: قراءة رقم الإصدار
+        id: v
+        run: |
+          name=$(grep -o 'versionName="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
+          code=$(grep -o 'versionCode="[^"]*"' AndroidManifest.xml | cut -d'"' -f2)
+          echo "name=$name" >> "$GITHUB_OUTPUT"; echo "code=$code" >> "$GITHUB_OUTPUT"
+          if gh release view "v$name" >/dev/null 2>&1; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "الإصدار v$name منشور مسبقًا، ارفع رقم الإصدار لنشر تحديث"; fi
+        env: { GH_TOKEN: '${{ github.token }}' }
       - uses: actions/setup-java@v4
+        if: steps.v.outputs.skip != '1'
         with: { distribution: temurin, java-version: '21' }
-      - name: تجهيز أدوات أندرويد بنفس ترتيب build.sh
+      - name: تجهيز أدوات أندرويد
+        if: steps.v.outputs.skip != '1'
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
           mkdir -p /tmp/sdk
           ln -s "$ANDROID_HOME/platforms/android-35" /tmp/sdk/android-35
           ln -s "$ANDROID_HOME/build-tools/35.0.0" /tmp/sdk/android-15
           curl -sSfL -o /tmp/sdk/ecj.jar https://repo1.maven.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar
-      - name: فك مفتاح التوقيع من أسرار المستودع
+      - name: البناء والتوقيع
+        if: steps.v.outputs.skip != '1'
         env:
           KEYSTORE_BASE64: ${{ secrets.MIDAN_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.MIDAN_KEYSTORE_PASS }}
         run: |
-          test -n "$KEYSTORE_BASE64" || { echo "::error::أضف السر MIDAN_KEYSTORE_BASE64"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/sign"
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/sign/midan.p12"
-          printf '%s' "$KEYSTORE_PASS" > "$RUNNER_TEMP/sign/pass"
-      - name: البناء والتوقيع
-        run: |
-          mkdir -p dist
-          SIGN_DIR="$RUNNER_TEMP/sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh | tee dist/certs.txt
-          rm -rf "$RUNNER_TEMP/sign"
-      - name: التحقق من بصمة التوقيع
+          test -n "$KEYSTORE_BASE64" -a -n "$KEYSTORE_PASS" || { echo "::error::أضف السرّين MIDAN_KEYSTORE_BASE64 و MIDAN_KEYSTORE_PASS"; exit 1; }
+          sign="$RUNNER_TEMP/sign"; mkdir -p "$sign" dist
+          echo "$KEYSTORE_BASE64" | base64 -d > "$sign/midan.p12"
+          printf '%s' "$KEYSTORE_PASS" > "$sign/pass"
+          SIGN_DIR="$sign" SDK=/tmp/sdk OUT_DIR="$PWD/dist" bash build.sh
+          rm -rf "$sign"
+      - name: نشر الإصدار
+        if: steps.v.outputs.skip != '1'
         env:
-          EXPECTED: ${{ vars.MIDAN_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.v.outputs.name }}
+          CODE: ${{ steps.v.outputs.code }}
         run: |
-          if [ -n "$EXPECTED" ]; then grep -qi "SHA-256 digest: $EXPECTED" dist/certs.txt || { echo "::error::بصمة التوقيع لا تطابق النسخة المثبتة على الهاتف"; exit 1; }; fi
-      - uses: actions/upload-artifact@v4
-        with: { name: Midan-apk, path: dist/*.apk }
-      - name: نشر إصدار عند وسم v*
-        if: startsWith(github.ref, 'refs/tags/v')
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "$GITHUB_REF_NAME" dist/*.apk --title "ميدان $GITHUB_REF_NAME" --notes "نسخة موقعة"
+          apk="Midan-$NAME.apk"
+          sum=$(sha256sum "dist/$apk" | cut -d' ' -f1)
+          notes=$(git log -1 --format=%s)
+          jq -n --argjson code "$CODE" --arg name "$NAME" --arg sha "$sum" --arg notes "$notes" \
+            --arg apk "https://github.com/$GITHUB_REPOSITORY/releases/download/v$NAME/$apk" \
+            '{code:$code,name:$name,apk:$apk,sha256:$sha,notes:$notes}' > dist/latest.json
+          gh release create "v$NAME" "dist/$apk" dist/latest.json --latest --title "ميدان $NAME" --notes "$notes"
