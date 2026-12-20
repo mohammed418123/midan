@@ -195,7 +195,8 @@ public class Main extends Activity {
  runOnUiThread(()->{busy=false;try{enter(s);toast("مرحبًا "+s.optString("name"));}catch(Exception e){toast("تعذّر حفظ الجلسة");}});
  }catch(Exception e){String m=e.getMessage();runOnUiThread(()->{busy=false;toast(m==null||m.isEmpty()?"تعذّر الاتصال بأودو، تحقق من الرابط والإنترنت":m);});}}).start();}
  void refreshOdoo(JSONObject s)throws Exception{
- JSONArray ps=find(s,"res.partner","[[\"customer_rank\",\">\",0],[\"parent_id\",\"=\",false]]","[\"id\",\"name\"]",5000);
+ // العملاء الذين تعاملنا معهم فقط: لهم فاتورة مبيعات مرحّلة (عليهم أو على أحد فروعهم)
+ JSONArray ps=find(s,"res.partner","[[\"parent_id\",\"=\",false],\"|\",[\"invoice_ids\",\"any\",[[\"move_type\",\"in\",[\"out_invoice\",\"out_refund\"]],[\"state\",\"=\",\"posted\"]]],[\"child_ids\",\"any\",[[\"invoice_ids\",\"any\",[[\"move_type\",\"in\",[\"out_invoice\",\"out_refund\"]],[\"state\",\"=\",\"posted\"]]]]]]","[\"id\",\"name\"]",5000);
  JSONArray cs=new JSONArray();for(int i=0;i<ps.length();i++){JSONObject x=ps.getJSONObject(i);cs.put(new JSONArray().put(x.getInt("id")).put(x.optString("name")));}
  s.put("customers",cs);
  JSONObject cur=new JSONObject();JSONArray cu=(JSONArray)odoo(s,"res.currency","search_read",new JSONObject().put("domain",new JSONArray("[[\"name\",\"in\",[\"YER\",\"SAR\",\"USD\"]]]")).put("fields",new JSONArray("[\"id\",\"name\"]")).put("context",new JSONObject().put("active_test",false)));
