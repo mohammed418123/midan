@@ -207,7 +207,10 @@ public class Main extends Activity {
   throw new IOException(c==401||c==403?"اسم المستخدم أو المفتاح غير صحيح":c==404?"الرابط غير صحيح أو النموذج غير موجود":m.length()>180?m.substring(0,180):m);}
  return text.isEmpty()?JSONObject.NULL:new JSONTokener(text).nextValue();}finally{h.disconnect();}}
  JSONArray find(JSONObject s,String model,String domain,String fields,int limit)throws Exception{return (JSONArray)odoo(s,model,"search_read",new JSONObject().put("domain",new JSONArray(domain)).put("fields",new JSONArray(fields)).put("limit",limit));}
- int create(String model,JSONObject vals)throws Exception{return ((JSONArray)odoo(session,model,"create",new JSONObject().put("vals_list",new JSONArray().put(vals)))).getInt(0);}
+ int create(String model,JSONObject vals)throws Exception{JSONObject p=new JSONObject().put("vals_list",new JSONArray().put(vals));
+ // أودو 19+: رفع datas يمر من _postprocess_contents الذي يرفضه؛ نتخطاه (الصور مصغّرة مسبقًا على الهاتف)
+ if(model.equals("ir.attachment"))p.put("context",new JSONObject().put("lang","ar_001").put("image_no_postprocess",true));
+ return ((JSONArray)odoo(session,model,"create",p)).getInt(0);}
  void connect(String url,String login,String k){busy=true;toast("جارٍ الاتصال بأودو");new Thread(()->{try{
  String u=url.trim();if(!u.startsWith("http"))u="https://"+u;u=origin(u);
  JSONObject s=new JSONObject().put("url",u).put("db","").put("login",login.trim()).put("key",k.trim()).put("environment","odoo");
