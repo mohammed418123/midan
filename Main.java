@@ -123,6 +123,7 @@ public class Main extends Activity {
  for(int j=0;j<3;j++){tabs[j].setBackground(shape(j==chosen?0xffb6f6df:0x18ffffff,11));tabs[j].setTextColor(j==chosen?ink:Color.WHITE);tabs[j].setSelected(j==chosen);}
  };
  String[] names={"يمني","سعودي","دولار"};for(int i=0;i<3;i++){final int j=i;tabs[i]=small(names[i],-1,false,()->{chosen=j;redraw.run();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.rightMargin=dp(5);selector.addView(tabs[i],p);}redraw.run();body=main;
+ Button snap=action("📷   رفع صور التحصيل والإخلاء",true,()->photoUpload());snap.setTextSize(18);snap.setMinHeight(dp(64));
  Button syncBtn=action("مزامنة أودو    •    "+pending+" بانتظار الإرسال",false,()->sync());syncBtn.setTextColor(teal);syncBtn.setCompoundDrawablesWithIntrinsicBounds(null,null,glyph(6,teal),null);syncBtn.setCompoundDrawablePadding(dp(9));
  {String st=syncText.startsWith("الحفظ على الجهاز")?getSharedPreferences("odoo",0).getString("status",syncText):syncText;int w=pending();label(st+(w>0?"\nبانتظار الإرسال: "+w:"")+(syncedAgo().isEmpty()?"":"\nآخر تحديث من النظام "+syncedAgo()),13,muted);}
  second();label("تسجيل حركة",16,ink);
@@ -241,12 +242,13 @@ public class Main extends Activity {
   if(!ref.isEmpty())v.put("x_reference",ref);if(!note.isEmpty())v.put("x_notes",note);
   return create("x_pending_bulk_deposit_line",v);}
  if(kind.equals("clearance")){String[] pics=a.optString("photo").split("\\|");String[] titles={"إشعار الإخلاء","ورقة التحصيل"};int id=0;
-  if(pics.length==0||pics[0].length()<100)throw new IOException("صورة الإخلاء مفقودة");
+  boolean any=false;for(String x:pics)if(x.length()>100)any=true;if(!any)throw new IOException("الصور مفقودة");
   for(int i=0;i<pics.length&&i<2;i++){String pic=pics[i].replaceFirst("^data:[^,]+,","");if(pic.length()<100)continue;String t=tag+"#"+i;
    JSONArray f=find(session,"ir.attachment","[[\"res_model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"description\",\"=\","+q(t)+"]]","[\"id\"]",1);
    int aid=f.length()>0?f.getJSONObject(0).getInt("id"):create("ir.attachment",new JSONObject().put("name",titles[i]+" - "+session.optString("name")+" - "+date+".jpg").put("datas",pic).put("res_model","x_payment_bulk_receipt_wizard").put("res_id",batch).put("mimetype","image/jpeg").put("description",t));
    if(id==0)id=aid;if(f.length()>0&&i==pics.length-1)return id;}
-  note(batch,"<p><b>إخلاء يومي من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>المبلغ: "+esc(a.optString("amount"))+" "+code+(note.isEmpty()?"":"<br/>"+esc(note))+"</p>");return id;}
+  if(a.optBoolean("photos_only"))note(batch,"<p><b>صور التحصيل والإخلاء من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>بانتظار الإدخال والمراجعة في النظام</p>");
+  else note(batch,"<p><b>إخلاء يومي من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>المبلغ: "+esc(a.optString("amount"))+" "+code+(note.isEmpty()?"":"<br/>"+esc(note))+"</p>");return id;}
  String label=kind.equals("deposit")?"سند إيداع":kind.equals("expense")?"مصروف":"متابعة ميدانية",mark="مرجع ميدان "+uuid.substring(0,8);
  JSONArray f=find(session,"mail.message","[[\"model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"body\",\"ilike\","+q(mark)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
  return note(batch,"<p><b>"+label+" من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>"+(a.optString("customer").isEmpty()?"":"العميل: "+esc(a.optString("customer"))+"<br/>")+(kind.equals("visit")?"":"المبلغ: "+esc(a.optString("amount"))+" "+code+"<br/>")+(ref.isEmpty()?"":"الرقم: "+ref+"<br/>")+esc(note)+"<br/><small>"+mark+"</small></p>");}
@@ -710,7 +712,7 @@ public class Main extends Activity {
  body=parent;second();LinearLayout lastPanel=panel(Color.WHITE);if(k!=1)field("العملة");Spinner cur=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});cur.setSelection(chosen);if(k!=1)field(k==2?"مبلغ الإخلاء":k==3?"المبلغ المودع":"قيمة المصروف");EditText amount=input("المبلغ");amount.setInputType(8194);if(k==1){cur.setVisibility(8);amount.setVisibility(8);}
  if(k==1)field("نتيجة المتابعة");Spinner result=choices(outcomes);if(k!=1)result.setVisibility(8);
  field(k==4?"تفاصيل المصروف":"الملاحظات");EditText note=input(k==4?"بيان المصروف والجهة":"ملاحظات");note.setSingleLine(false);note.setMinLines(2);body=lastPanel;
- if(k==2){shots=new String[]{"",""};shotPreview=new ImageView[2];shotHint=new TextView[2];
+ if(k==2){shots=new String[]{"",""};shotsRequired=true;shotPreview=new ImageView[2];shotHint=new TextView[2];
  TextView sum=label("",14,ink);style(sum,0xffe4f6ee,ink);sum.setTextSize(14);
  Runnable calc=()->{BigDecimal[] t=dayTotals(date.getText().toString(),money[cur.getSelectedItemPosition()]);
   sum.setText("تحصيل اليوم من هذا الهاتف ("+date.getText()+")\nالسندات "+fmt(t[0])+"   •   المعلّق "+fmt(t[1])+"\nالتحصيل الفعلي "+fmt(t[0].subtract(t[1]))+"   •   توريد معلّقات سابقة "+fmt(t[2])+"\nالمطلوب إخلاؤه: "+fmt(t[3])+" "+money[cur.getSelectedItemPosition()]);
@@ -731,14 +733,25 @@ public class Main extends Activity {
  insertRecord(data,0);if(k!=1)chosen=cur.getSelectedItemPosition();if(k==2){home();toast("✓ حُفظ الإخلاء مع الصورتين • يُرسل تلقائيًا مع المزامنة");autoTried=false;autoSync();return;}keepDay=date.getText().toString();form(k);toast("✓ حُفظ • أدخل التالي، أو ارجع للرئيسية");}catch(Exception e){toast("تعذّر الحفظ، راجع البيانات والمساحة");}});
  body=screen;}
  Button removePicture;
- String[] shots={"",""};ImageView[] shotPreview;TextView[] shotHint;int slot;
+ String[] shots={"",""},shotTitle={"إشعار الإخلاء","ورقة التحصيل"};ImageView[] shotPreview;TextView[] shotHint;int slot;boolean shotsRequired=true;
  // مجموع اليوم من سجلات الهاتف: [السندات، المعلّق، توريد المعلقات، المطلوب إخلاؤه]
+ // رفع صور التحصيل والإخلاء مباشرة بدون إدخال بيانات: تاريخ + صور، والمراجعة والإدخال في أودو
+ void photoUpload(){page=3;photo="";start("رفع صور التحصيل والإخلاء");shots=new String[]{"",""};shotPreview=new ImageView[2];shotHint=new TextView[2];shotsRequired=false;
+ label("صوّر ورقة التحصيل وإشعار الإخلاء وارفعها. تصل الصور إلى دفعة التحصيل في النظام، والإدخال والمراجعة تتم هناك.",15,muted);
+ field("التاريخ");EditText date=input("التاريخ");date.setText(today());date.setFocusable(false);date.setTextDirection(View.TEXT_DIRECTION_LTR);
+ date.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(this,(x,y,m,z)->date.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z)),c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
+ photoSlot(1,"صورة ورقة التحصيل");photoSlot(0,"صورة إشعار الإخلاء");
+ LinearLayout screen=body;body=foot;action("رفع الصور",true,()->{if(shots[0].isEmpty()&&shots[1].isEmpty()){toast("صوّر ورقة التحصيل أو إشعار الإخلاء أولًا");return;}
+  try{String cur=session.optString("home_currency","YER");if(!Arrays.asList(money).contains(cur))cur="YER";
+  JSONObject data=new JSONObject().put("uuid",UUID.randomUUID().toString()).put("date",date.getText().toString()).put("kind","clearance").put("partner",0).put("customer","").put("amount","0").put("currency",cur).put("ref","").put("note","صور التحصيل والإخلاء").put("photos_only",true).put("photo",shots[0]+"|"+shots[1]).put("result","");
+  insertRecord(data,0);home();toast("✓ حُفظت الصور • جارٍ الرفع");autoTried=false;autoSync();}catch(Exception e){toast("تعذّر حفظ الصور، راجع مساحة الهاتف");}});
+ body=screen;}
  BigDecimal[] dayTotals(String day,String cur){BigDecimal g=BigDecimal.ZERO,h=BigDecimal.ZERO,d=BigDecimal.ZERO;
  for(JSONObject a:rows()){if(a.optInt("stage")<0||!day.equals(a.optString("date"))||!cur.equals(a.optString("currency")))continue;int t=type(a);
   try{if(t==0){g=g.add(num(a.optString("amount")));h=h.add(num(a.optString("pending","0")));}else if(t==5)d=d.add(num(a.optString("amount")));}catch(Exception e){}}
  return new BigDecimal[]{g,h,d,g.subtract(h).add(d)};}
  void photoSlot(int i,String title){LinearLayout row=grid();row.setGravity(Gravity.CENTER_VERTICAL);((LinearLayout.LayoutParams)row.getLayoutParams()).topMargin=dp(12);LinearLayout back=body;body=row;
- shotHint[i]=label(title+" • مطلوبة",14,muted);shotHint[i].setTypeface(Typeface.DEFAULT_BOLD);
+ shotTitle[i]=title.replace("صورة ","");shotHint[i]=label(title+(shotsRequired?" • مطلوبة":""),14,muted);shotHint[i].setTypeface(Typeface.DEFAULT_BOLD);
  Button cam=action("📷 تصوير",true,()->{slot=i;try{file("cam").mkdirs();startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT,UpdateFile.CAMERA).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION),20);}catch(Exception e){toast("لا يوجد تطبيق كاميرا");}});
  Button gal=action("المعرض",false,()->{slot=i;startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"),21);});
  for(int c=0;c<row.getChildCount();c++){View v=row.getChildAt(c);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(c==0?0:-2,-2,c==0?1:0);if(c>0)lp.setMarginStart(dp(6));v.setLayoutParams(lp);if(v instanceof Button){((Button)v).setMinHeight(dp(44));((Button)v).setPadding(dp(12),0,dp(12),0);}}
@@ -746,7 +759,7 @@ public class Main extends Activity {
  Bitmap scaled(android.net.Uri u)throws Exception{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;try(InputStream in=getContentResolver().openInputStream(u)){BitmapFactory.decodeStream(in,null,o);}
  o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;try(InputStream in=getContentResolver().openInputStream(u)){return BitmapFactory.decodeStream(in,null,o);}}
  void gotShot(android.net.Uri u){try{Bitmap b=scaled(u);if(b==null)throw new IOException();ByteArrayOutputStream buf=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,80,buf);if(buf.size()>3000000)throw new IOException();
- shots[slot]=android.util.Base64.encodeToString(buf.toByteArray(),2);shotPreview[slot].setImageBitmap(b);shotHint[slot].setTextColor(teal);shotHint[slot].setText("✓ "+(slot==0?"إشعار الإخلاء":"ورقة التحصيل")+" مرفقة");}catch(Exception e){toast("تعذّر قراءة الصورة");}}
+ shots[slot]=android.util.Base64.encodeToString(buf.toByteArray(),2);shotPreview[slot].setImageBitmap(b);shotHint[slot].setTextColor(teal);shotHint[slot].setText("✓ "+shotTitle[slot]+" مرفقة");}catch(Exception e){toast("تعذّر قراءة الصورة");}}
  void pictureControls(){
  String hintText=hint.getText().toString();
  action("اختيار صورة من الهاتف",false,()->startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"),9));
