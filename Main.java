@@ -129,7 +129,7 @@ public class Main extends Activity {
  List<JSONObject> bad=new ArrayList<>();for(JSONObject a:rows())if(a.optInt("stage")==0&&!a.optString("error").isEmpty())bad.add(a);
  if(!bad.isEmpty()){LinearLayout box=panel(0xfffdecec);TextView h=label("لم يُرفع "+bad.size()+" • اضغط على السبب لنسخه",15,0xffa52b36);h.setTypeface(Typeface.DEFAULT_BOLD);
   for(int i=0;i<bad.size()&&i<6;i++){JSONObject a=bad.get(i);int t=type(a);String line=(t>=0?types[t]:a.optString("kind"))+(a.optBoolean("photos_only")?" (صور)":"")+" • "+a.optString("date")+(a.optString("customer").isEmpty()?"":" • "+a.optString("customer"))+"\n"+a.optString("error");
-   TextView v=label(line,13,ink);v.setTextIsSelectable(true);v.setOnClickListener(x->{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("ميدان",line));toast("نُسخ سبب الخطأ");});}
+   TextView v=label(line,13,ink);v.setTextIsSelectable(true);v.setOnClickListener(x->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("ميدان",line));toast("نُسخ سبب الخطأ");});}
   action("إعادة المحاولة الآن",true,()->sync());body=box;}}
  action("تحديث قائمة العملاء من أودو",false,()->{busy=true;toast("جارٍ تحديث العملاء");new Thread(()->{String m=null;try{refreshOdoo(session);save("session",session);}catch(Exception e){m=explain(e);}String msg=m;runOnUiThread(()->{busy=false;toast(msg==null?"✓ تم تحديث العملاء":"تعذّر التحديث • "+msg);home();});}).start();});
  second();label("تسجيل حركة",16,ink);
