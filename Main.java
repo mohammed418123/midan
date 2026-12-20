@@ -180,6 +180,8 @@ public class Main extends Activity {
  action("دخول",true,()->{if(url.length()==0||user.length()==0||k.length()==0){toast("أكمل البيانات الثلاث");return;}connect(url.getText().toString(),user.getText().toString(),k.getText().toString());});
  }
  static String q(String v){return JSONObject.quote(v);}
+ // يقبل الرابط كما يُنسخ من المتصفح (مثل .../odoo أو .../web#...) ويأخذ عنوان الموقع فقط
+ static String origin(String u){try{URL x=new URL(u.trim().replace("http://","https://"));return "https://"+x.getHost()+(x.getPort()>0&&x.getPort()!=443?":"+x.getPort():"");}catch(Exception e){return u.trim();}}
  // رصيد العميل كما جاء من أودو في آخر مزامنة، محفوظ على الهاتف
  String balance(int partner){if(session==null)return "";JSONArray arr=session.optJSONArray("customers");if(arr==null)return "";
  for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);if(a!=null&&a.optInt(0)==partner&&a.length()>2){double v=a.optDouble(2,0);return "الرصيد في النظام: "+fmt(BigDecimal.valueOf(v).setScale(2,RoundingMode.HALF_UP))+" "+session.optString("home_currency","YER");}}return "";}
@@ -187,7 +189,7 @@ public class Main extends Activity {
  String syncedAgo(){long t=session==null?0:session.optLong("synced_at");if(t==0)return "";long m=(System.currentTimeMillis()-t)/60000;return m<1?"الآن":m<60?"قبل "+m+" دقيقة":m<1440?"قبل "+(m/60)+" ساعة":"قبل "+(m/1440)+" يوم";}
  static String str(JSONObject o,String k){Object v=o.opt(k);if(v instanceof String)return (String)v;if(v instanceof JSONArray)return ((JSONArray)v).optString(1);return "";}
  Object odoo(JSONObject s,String model,String method,JSONObject payload)throws Exception{
- String base=s.getString("url");if(!base.startsWith("https://"))throw new IOException("الرابط يجب أن يبدأ بـ https");
+ String base=origin(s.getString("url"));if(!base.startsWith("https://"))throw new IOException("الرابط يجب أن يبدأ بـ https");
  HttpURLConnection h=(HttpURLConnection)new URL(base+"/json/2/"+model+"/"+method).openConnection();
  try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(15000);h.setReadTimeout(90000);h.setDoOutput(true);
  h.setRequestProperty("Content-Type","application/json; charset=utf-8");h.setRequestProperty("Authorization","bearer "+s.getString("key"));
@@ -202,7 +204,7 @@ public class Main extends Activity {
  JSONArray find(JSONObject s,String model,String domain,String fields,int limit)throws Exception{return (JSONArray)odoo(s,model,"search_read",new JSONObject().put("domain",new JSONArray(domain)).put("fields",new JSONArray(fields)).put("limit",limit));}
  int create(String model,JSONObject vals)throws Exception{return ((JSONArray)odoo(session,model,"create",new JSONObject().put("vals_list",new JSONArray().put(vals)))).getInt(0);}
  void connect(String url,String login,String k){busy=true;toast("جارٍ الاتصال بأودو");new Thread(()->{try{
- String u=url.trim().replaceAll("/+$","");if(!u.startsWith("http"))u="https://"+u;
+ String u=url.trim();if(!u.startsWith("http"))u="https://"+u;u=origin(u);
  JSONObject s=new JSONObject().put("url",u).put("db","").put("login",login.trim()).put("key",k.trim()).put("environment","odoo");
  JSONArray us=find(s,"res.users","[[\"login\",\"=\","+q(login.trim())+"]]","[\"id\",\"name\"]",1);
  if(us.length()==0)throw new IOException("اسم المستخدم غير موجود في هذه القاعدة");
