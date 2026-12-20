@@ -240,9 +240,12 @@ public class Main extends Activity {
   JSONObject v=new JSONObject().put("x_receipt_wizard_id",batch).put("x_partner_id",a.getInt("partner")).put("x_amount",num(a.getString("amount")).doubleValue()).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_allocation_mode","fifo").put("x_name",tag);
   if(!ref.isEmpty())v.put("x_reference",ref);if(!note.isEmpty())v.put("x_notes",note);
   return create("x_pending_bulk_deposit_line",v);}
- if(kind.equals("clearance")){JSONArray f=find(session,"ir.attachment","[[\"res_model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"description\",\"=\","+q(tag)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
-  String pic=a.optString("photo").replaceFirst("^data:[^,]+,","");if(pic.length()<100)throw new IOException("صورة الإخلاء مفقودة");
-  int id=create("ir.attachment",new JSONObject().put("name","إخلاء "+session.optString("name")+" "+date+".jpg").put("datas",pic).put("res_model","x_payment_bulk_receipt_wizard").put("res_id",batch).put("mimetype","image/jpeg").put("description",tag));
+ if(kind.equals("clearance")){String[] pics=a.optString("photo").split("\\|");String[] titles={"إشعار الإخلاء","ورقة التحصيل"};int id=0;
+  if(pics.length==0||pics[0].length()<100)throw new IOException("صورة الإخلاء مفقودة");
+  for(int i=0;i<pics.length&&i<2;i++){String pic=pics[i].replaceFirst("^data:[^,]+,","");if(pic.length()<100)continue;String t=tag+"#"+i;
+   JSONArray f=find(session,"ir.attachment","[[\"res_model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"description\",\"=\","+q(t)+"]]","[\"id\"]",1);
+   int aid=f.length()>0?f.getJSONObject(0).getInt("id"):create("ir.attachment",new JSONObject().put("name",titles[i]+" - "+session.optString("name")+" - "+date+".jpg").put("datas",pic).put("res_model","x_payment_bulk_receipt_wizard").put("res_id",batch).put("mimetype","image/jpeg").put("description",t));
+   if(id==0)id=aid;if(f.length()>0&&i==pics.length-1)return id;}
   note(batch,"<p><b>إخلاء يومي من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>المبلغ: "+esc(a.optString("amount"))+" "+code+(note.isEmpty()?"":"<br/>"+esc(note))+"</p>");return id;}
  String label=kind.equals("deposit")?"سند إيداع":kind.equals("expense")?"مصروف":"متابعة ميدانية",mark="مرجع ميدان "+uuid.substring(0,8);
  JSONArray f=find(session,"mail.message","[[\"model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"body\",\"ilike\","+q(mark)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
@@ -440,7 +443,7 @@ public class Main extends Activity {
  JSONObject attachment=a;if(!a.optBoolean("attached")&&!a.optString("batch").isEmpty())for(JSONObject row:rows())if(row.optString("batch").equals(a.optString("batch"))&&row.optBoolean("attached")){attachment=row;break;}
  action("تنزيل هذا السجل",false,()->exportRecords(Collections.singletonList(a)));
  if(a.optInt("partner")>0)action("سجل هذا العميل",false,()->browse("",false,false,"",0,0,a.optInt("partner")));
- if(attachment.optBoolean("attached"))try{field("صورة المستند");byte[] b=android.util.Base64.decode(imageFor(attachment),2);ImageView v=add(new ImageView(this));v.setAdjustViewBounds(true);v.setImageBitmap(BitmapFactory.decodeByteArray(b,0,b.length));}catch(Exception e){toast("تعذّر فتح الصورة");}}
+ if(attachment.optBoolean("attached"))try{field("الصور");for(String part:imageFor(attachment).split("\\|")){if(part.isEmpty())continue;byte[] b=android.util.Base64.decode(part,2);ImageView v=add(new ImageView(this));v.setAdjustViewBounds(true);v.setImageBitmap(BitmapFactory.decodeByteArray(b,0,b.length));}}catch(Exception e){toast("تعذّر فتح الصورة");}}
  void sync(){if(!active()){login();return;}busy=true;ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);foot.addView(progress,0);toast("جارٍ فحص الاتصال");new Thread(()->{
  String status=pushAll();
  final String message=status;runOnUiThread(()->{busy=false;syncText=message;home();});}).start();}
@@ -707,20 +710,43 @@ public class Main extends Activity {
  body=parent;second();LinearLayout lastPanel=panel(Color.WHITE);if(k!=1)field("العملة");Spinner cur=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});cur.setSelection(chosen);if(k!=1)field(k==2?"مبلغ الإخلاء":k==3?"المبلغ المودع":"قيمة المصروف");EditText amount=input("المبلغ");amount.setInputType(8194);if(k==1){cur.setVisibility(8);amount.setVisibility(8);}
  if(k==1)field("نتيجة المتابعة");Spinner result=choices(outcomes);if(k!=1)result.setVisibility(8);
  field(k==4?"تفاصيل المصروف":"الملاحظات");EditText note=input(k==4?"بيان المصروف والجهة":"ملاحظات");note.setSingleLine(false);note.setMinLines(2);body=lastPanel;
- if(k==2){hint=label("صورة الإخلاء اليومي مطلوبة",15,muted);preview=add(new ImageView(this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(170));
- pictureControls();}
+ if(k==2){shots=new String[]{"",""};shotPreview=new ImageView[2];shotHint=new TextView[2];
+ TextView sum=label("",14,ink);style(sum,0xffe4f6ee,ink);sum.setTextSize(14);
+ Runnable calc=()->{BigDecimal[] t=dayTotals(date.getText().toString(),money[cur.getSelectedItemPosition()]);
+  sum.setText("تحصيل اليوم من هذا الهاتف ("+date.getText()+")\nالسندات "+fmt(t[0])+"   •   المعلّق "+fmt(t[1])+"\nالتحصيل الفعلي "+fmt(t[0].subtract(t[1]))+"   •   توريد معلّقات سابقة "+fmt(t[2])+"\nالمطلوب إخلاؤه: "+fmt(t[3])+" "+money[cur.getSelectedItemPosition()]);
+  String was=amount.getTag()==null?"":(String)amount.getTag(),now=amount.getText().toString();if(now.isEmpty()||now.equals(was)){String v=t[3].signum()>0?t[3].toPlainString():"";amount.setTag(v);amount.setText(v);}};
+ date.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence x,int a,int b,int c){}public void onTextChanged(CharSequence x,int a,int b,int c){}public void afterTextChanged(Editable e){calc.run();}});
+ cur.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> v,View w,int i,long id){calc.run();}public void onNothingSelected(AdapterView<?> v){}});
+ calc.run();
+ photoSlot(0,"صورة إشعار الإخلاء");photoSlot(1,"صورة ورقة التحصيل اليومية");}
  LinearLayout screen=body;body=foot;action("حفظ "+types[k]+" على الجهاز",true,()->{if(!active()){toast("انتهت الجلسة");return;}try{
  String customer=who.getText().toString(),r=digits(ref.getText().toString()),a=digits(amount.getText().toString()),n=note.getText().toString().trim();
  if(k<2&&!ids.containsKey(customer)){who.performClick();return;}
- if((k==0||k>=3)&&r.isEmpty()||k==4&&n.isEmpty()||k==2&&photo.isEmpty()){if((k==0||k>=3)&&r.isEmpty()){ref.requestFocus();ref.setError("أدخل الرقم");}else if(k==4&&n.isEmpty()){note.requestFocus();note.setError("أدخل البيان");}else{hint.setTextColor(0xffb72828);hint.setText("أرفق صورة المستند للحفظ");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}return;}
+ if((k==0||k>=3)&&r.isEmpty()||k==4&&n.isEmpty()||k==2&&(shots[0].isEmpty()||shots[1].isEmpty())){if((k==0||k>=3)&&r.isEmpty()){ref.requestFocus();ref.setError("أدخل الرقم");}else if(k==4&&n.isEmpty()){note.requestFocus();note.setError("أدخل البيان");}else{int miss=shots[0].isEmpty()?0:1;shotHint[miss].setTextColor(0xffb72828);shotHint[miss].setText((miss==0?"صورة إشعار الإخلاء":"صورة ورقة التحصيل")+" مطلوبة للحفظ");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}return;}
  if(k!=1&&(!a.matches("[0-9]{1,12}([.][0-9]{1,2})?")||new BigDecimal(a).signum()<=0)){amount.requestFocus();amount.setError("راجع المبلغ");return;}
  if(r.length()>80||n.length()>1000){toast("اختصر المرجع أو الملاحظات");return;}
  String currency=k==1?"":money[cur.getSelectedItemPosition()];
  if(k==0)for(JSONObject b:rows()){if("receipt".equals(b.optString("kind"))&&r.equals(b.optString("ref"))&&currency.equals(b.optString("currency"))){toast("السند محفوظ مسبقًا");return;}}
- String id=UUID.randomUUID().toString();JSONObject data=new JSONObject().put("uuid",id).put("date",date.getText().toString()).put("kind",codes[k]).put("partner",k<2?ids.get(customer).intValue():0).put("customer",customer).put("amount",a).put("currency",currency).put("ref",r).put("note",n).put("photo",photo).put("result",k==1?new String[]{"payment_promise","no_answer","statement_request","account_objection","needs_visit"}[result.getSelectedItemPosition()]:"");
- insertRecord(data,0);if(k!=1)chosen=cur.getSelectedItemPosition();keepDay=date.getText().toString();form(k);toast("✓ حُفظ • أدخل التالي، أو ارجع للرئيسية");}catch(Exception e){toast("تعذّر الحفظ، راجع البيانات والمساحة");}});
+ String id=UUID.randomUUID().toString();JSONObject data=new JSONObject().put("uuid",id).put("date",date.getText().toString()).put("kind",codes[k]).put("partner",k<2?ids.get(customer).intValue():0).put("customer",customer).put("amount",a).put("currency",currency).put("ref",r).put("note",n).put("photo",k==2?shots[0]+"|"+shots[1]:photo).put("result",k==1?new String[]{"payment_promise","no_answer","statement_request","account_objection","needs_visit"}[result.getSelectedItemPosition()]:"");
+ insertRecord(data,0);if(k!=1)chosen=cur.getSelectedItemPosition();if(k==2){home();toast("✓ حُفظ الإخلاء مع الصورتين • يُرسل تلقائيًا مع المزامنة");autoTried=false;autoSync();return;}keepDay=date.getText().toString();form(k);toast("✓ حُفظ • أدخل التالي، أو ارجع للرئيسية");}catch(Exception e){toast("تعذّر الحفظ، راجع البيانات والمساحة");}});
  body=screen;}
  Button removePicture;
+ String[] shots={"",""};ImageView[] shotPreview;TextView[] shotHint;int slot;
+ // مجموع اليوم من سجلات الهاتف: [السندات، المعلّق، توريد المعلقات، المطلوب إخلاؤه]
+ BigDecimal[] dayTotals(String day,String cur){BigDecimal g=BigDecimal.ZERO,h=BigDecimal.ZERO,d=BigDecimal.ZERO;
+ for(JSONObject a:rows()){if(a.optInt("stage")<0||!day.equals(a.optString("date"))||!cur.equals(a.optString("currency")))continue;int t=type(a);
+  try{if(t==0){g=g.add(num(a.optString("amount")));h=h.add(num(a.optString("pending","0")));}else if(t==5)d=d.add(num(a.optString("amount")));}catch(Exception e){}}
+ return new BigDecimal[]{g,h,d,g.subtract(h).add(d)};}
+ void photoSlot(int i,String title){LinearLayout row=grid();row.setGravity(Gravity.CENTER_VERTICAL);((LinearLayout.LayoutParams)row.getLayoutParams()).topMargin=dp(12);LinearLayout back=body;body=row;
+ shotHint[i]=label(title+" • مطلوبة",14,muted);shotHint[i].setTypeface(Typeface.DEFAULT_BOLD);
+ Button cam=action("📷 تصوير",true,()->{slot=i;try{file("cam").mkdirs();startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).putExtra(android.provider.MediaStore.EXTRA_OUTPUT,UpdateFile.CAMERA).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION),20);}catch(Exception e){toast("لا يوجد تطبيق كاميرا");}});
+ Button gal=action("المعرض",false,()->{slot=i;startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"),21);});
+ for(int c=0;c<row.getChildCount();c++){View v=row.getChildAt(c);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(c==0?0:-2,-2,c==0?1:0);if(c>0)lp.setMarginStart(dp(6));v.setLayoutParams(lp);if(v instanceof Button){((Button)v).setMinHeight(dp(44));((Button)v).setPadding(dp(12),0,dp(12),0);}}
+ body=back;shotPreview[i]=add(new ImageView(this));shotPreview[i].setAdjustViewBounds(true);shotPreview[i].setMaxHeight(dp(150));}
+ Bitmap scaled(android.net.Uri u)throws Exception{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;try(InputStream in=getContentResolver().openInputStream(u)){BitmapFactory.decodeStream(in,null,o);}
+ o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;try(InputStream in=getContentResolver().openInputStream(u)){return BitmapFactory.decodeStream(in,null,o);}}
+ void gotShot(android.net.Uri u){try{Bitmap b=scaled(u);if(b==null)throw new IOException();ByteArrayOutputStream buf=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,80,buf);if(buf.size()>3000000)throw new IOException();
+ shots[slot]=android.util.Base64.encodeToString(buf.toByteArray(),2);shotPreview[slot].setImageBitmap(b);shotHint[slot].setTextColor(teal);shotHint[slot].setText("✓ "+(slot==0?"إشعار الإخلاء":"ورقة التحصيل")+" مرفقة");}catch(Exception e){toast("تعذّر قراءة الصورة");}}
  void pictureControls(){
  String hintText=hint.getText().toString();
  action("اختيار صورة من الهاتف",false,()->startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"),9));
@@ -743,6 +769,6 @@ public class Main extends Activity {
  }
  void csvLine(StringBuilder out,String... values){for(int i=0;i<values.length;i++){if(i>0)out.append(',');out.append(csvCell(values[i]));}out.append("\r\n");}
  protected void onActivityResult(int request,int status,Intent data){super.onActivityResult(request,status,data);
- if(request==91){String csv=pendingCsv;pendingCsv=null;if(status==RESULT_OK&&data!=null&&csv!=null&&active())try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException();out.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));out.flush();toast("حُفظ ملف السجل");}catch(Exception e){toast("تعذّر تنزيل السجل");}return;}if(request==77&&status==RESULT_OK&&data!=null){activate(data);return;}if(page!=3||status!=RESULT_OK||data==null)return;try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;try(InputStream i=getContentResolver().openInputStream(data.getData())){BitmapFactory.decodeStream(i,null,o);}o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;Bitmap b;try(InputStream i=getContentResolver().openInputStream(data.getData())){b=BitmapFactory.decodeStream(i,null,o);}ByteArrayOutputStream buf=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,84,buf);if(buf.size()>3000000)throw new IOException();photo=android.util.Base64.encodeToString(buf.toByteArray(),2);preview.setImageBitmap(b);hint.setTextColor(teal);hint.setText("تم إرفاق الصورة");removePicture.setVisibility(0);}catch(Exception e){toast("تعذّر قراءة الصورة");}}
+ if(request==91){String csv=pendingCsv;pendingCsv=null;if(status==RESULT_OK&&data!=null&&csv!=null&&active())try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException();out.write(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));out.flush();toast("حُفظ ملف السجل");}catch(Exception e){toast("تعذّر تنزيل السجل");}return;}if(request==77&&status==RESULT_OK&&data!=null){activate(data);return;}if(request==20||request==21){if(status==RESULT_OK&&page==3&&shotPreview!=null){if(request==20)gotShot(UpdateFile.CAMERA);else if(data!=null)gotShot(data.getData());}return;}if(page!=3||status!=RESULT_OK||data==null)return;try{BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;try(InputStream i=getContentResolver().openInputStream(data.getData())){BitmapFactory.decodeStream(i,null,o);}o.inJustDecodeBounds=false;o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>1800)o.inSampleSize*=2;Bitmap b;try(InputStream i=getContentResolver().openInputStream(data.getData())){b=BitmapFactory.decodeStream(i,null,o);}ByteArrayOutputStream buf=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,84,buf);if(buf.size()>3000000)throw new IOException();photo=android.util.Base64.encodeToString(buf.toByteArray(),2);preview.setImageBitmap(b);hint.setTextColor(teal);hint.setText("تم إرفاق الصورة");removePicture.setVisibility(0);}catch(Exception e){toast("تعذّر قراءة الصورة");}}
  public void onBackPressed(){if(busy)return;if(page==3)new AlertDialog.Builder(this).setMessage("تجاهل الإدخال الحالي؟").setPositiveButton("تجاهل",(d,w)->home()).setNegativeButton("متابعة",null).show();else if(page==2&&returnTo!=null)returnTo.run();else if(page==2)home();else finish();}
 }
