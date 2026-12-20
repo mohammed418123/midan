@@ -413,14 +413,7 @@ public class Main extends Activity {
  group=add(new LinearLayout(Main.this));group.setOrientation(1);
  line();currency.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){refresh();}public void onNothingSelected(AdapterView<?> p){}});
 
- if(quick){LinearLayout back=body;LinearLayout att=grid();att.setGravity(Gravity.CENTER_VERTICAL);((LinearLayout.LayoutParams)att.getLayoutParams()).topMargin=dp(10);body=att;
-  hint=label("مرفق السند • اختياري",13,muted);pictureControls();
-  for(int i=0;i<att.getChildCount();i++){View v=att.getChildAt(i);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(i==0?0:-2,-2,i==0?1:0);if(i>0)lp.setMarginStart(dp(6));v.setLayoutParams(lp);if(v instanceof Button){Button b=(Button)v;b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));b.setTextSize(13);b.setPadding(dp(12),0,dp(12),0);}}
-  ((Button)att.getChildAt(1)).setText("📎  إرفاق صورة");removePicture.setText("إزالة");
-  body=back;preview=add(new ImageView(Main.this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(120));
- }else{
- hint=label("مرفق الدفعة • اختياري",15,muted);preview=add(new ImageView(Main.this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(160));
- pictureControls();}
+ // لا مرفقات في السندات: الصورة للإخلاء اليومي فقط
  if(quick){
   body=homeBody;
   TextView head=new TextView(Main.this);head.setText(run>0?"سند جديد  •  محفوظ "+run+(runLast.isEmpty()?"":"\nآخر سند: "+runLast):"سند تحصيل جديد");head.setTextSize(19);head.setTypeface(Typeface.DEFAULT_BOLD);head.setTextColor(ink);head.setGravity(Gravity.RIGHT);head.setPadding(dp(18),dp(16),dp(18),dp(2));
@@ -578,12 +571,12 @@ public class Main extends Activity {
  body=parent;second();LinearLayout lastPanel=panel(Color.WHITE);if(k!=1)field("العملة");Spinner cur=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});cur.setSelection(chosen);if(k!=1)field(k==2?"مبلغ الإخلاء":k==3?"المبلغ المودع":"قيمة المصروف");EditText amount=input("المبلغ");amount.setInputType(8194);if(k==1){cur.setVisibility(8);amount.setVisibility(8);}
  if(k==1)field("نتيجة المتابعة");Spinner result=choices(outcomes);if(k!=1)result.setVisibility(8);
  field(k==4?"تفاصيل المصروف":"الملاحظات");EditText note=input(k==4?"بيان المصروف والجهة":"ملاحظات");note.setSingleLine(false);note.setMinLines(2);body=lastPanel;
- hint=label(k>=2?"صورة المستند مطلوبة":"صورة اختيارية",15,muted);preview=add(new ImageView(this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(170));
- pictureControls();
+ if(k==2){hint=label("صورة الإخلاء اليومي مطلوبة",15,muted);preview=add(new ImageView(this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(170));
+ pictureControls();}
  LinearLayout screen=body;body=foot;action("حفظ "+types[k]+" على الجهاز",true,()->{if(!active()){toast("انتهت الجلسة");return;}try{
  String customer=who.getText().toString(),r=digits(ref.getText().toString()),a=digits(amount.getText().toString()),n=note.getText().toString().trim();
  if(k<2&&!ids.containsKey(customer)){who.performClick();return;}
- if((k==0||k>=3)&&r.isEmpty()||k==4&&n.isEmpty()||k>=2&&photo.isEmpty()){if((k==0||k>=3)&&r.isEmpty()){ref.requestFocus();ref.setError("أدخل الرقم");}else if(k==4&&n.isEmpty()){note.requestFocus();note.setError("أدخل البيان");}else{hint.setTextColor(0xffb72828);hint.setText("أرفق صورة المستند للحفظ");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}return;}
+ if((k==0||k>=3)&&r.isEmpty()||k==4&&n.isEmpty()||k==2&&photo.isEmpty()){if((k==0||k>=3)&&r.isEmpty()){ref.requestFocus();ref.setError("أدخل الرقم");}else if(k==4&&n.isEmpty()){note.requestFocus();note.setError("أدخل البيان");}else{hint.setTextColor(0xffb72828);hint.setText("أرفق صورة المستند للحفظ");scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));}return;}
  if(k!=1&&(!a.matches("[0-9]{1,12}([.][0-9]{1,2})?")||new BigDecimal(a).signum()<=0)){amount.requestFocus();amount.setError("راجع المبلغ");return;}
  if(r.length()>80||n.length()>1000){toast("اختصر المرجع أو الملاحظات");return;}
  String currency=k==1?"":money[cur.getSelectedItemPosition()];
