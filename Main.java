@@ -487,7 +487,7 @@ public class Main extends Activity {
  AutoCompleteTextView tmp=new AutoCompleteTextView(this);pickCustomer(tmp,ids.keySet(),()->{Integer id=ids.get(tmp.getText().toString());if(id!=null)statement(id,tmp.getText().toString().replaceAll(" • [0-9]+$",""));});}
  void statement(int partner,String name){page=2;start("كشف حساب");action("العودة للرئيسية",false,()->home());
  label(name,20,ink);
- JSONObject st=statements();JSONArray rows=st.optJSONObject("lines")==null?null:st.getJSONObject("lines").optJSONArray(String.valueOf(partner));if(rows==null)rows=new JSONArray();
+ JSONObject st=statements();JSONArray rows=st.optJSONObject("lines")==null?null:st.optJSONObject("lines").optJSONArray(String.valueOf(partner));if(rows==null)rows=new JSONArray();
  double now=0;JSONArray arr=session.optJSONArray("customers");for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);if(a.optInt(0)==partner)now=a.optDouble(2,0);}
  double moves=0;for(int i=0;i<rows.length();i++){JSONArray r=rows.optJSONArray(i);moves+=r.optDouble(3)-r.optDouble(4);}
  double run=now-moves;String cur=session.optString("home_currency","YER");
