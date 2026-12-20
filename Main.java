@@ -123,7 +123,8 @@ public class Main extends Activity {
  for(int j=0;j<3;j++){tabs[j].setBackground(shape(j==chosen?0xffb6f6df:0x18ffffff,11));tabs[j].setTextColor(j==chosen?ink:Color.WHITE);tabs[j].setSelected(j==chosen);}
  };
  String[] names={"يمني","سعودي","دولار"};for(int i=0;i<3;i++){final int j=i;tabs[i]=small(names[i],-1,false,()->{chosen=j;redraw.run();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.rightMargin=dp(5);selector.addView(tabs[i],p);}redraw.run();body=main;
- Button snap=action("📷   رفع صور التحصيل والإخلاء",true,()->photoUpload());snap.setTextSize(18);snap.setMinHeight(dp(64));
+ Button snap=action("📷   رفع صور التحصيل والإخلاء",true,()->photoUpload());
+ Button fund=action("صندوق التحصيل: "+fundName("YER")+"   ▾",false,()->chooseFund());fund.setTextSize(13);snap.setTextSize(18);snap.setMinHeight(dp(64));
  Button syncBtn=action("مزامنة أودو    •    "+pending+" بانتظار الإرسال",false,()->sync());syncBtn.setTextColor(teal);syncBtn.setCompoundDrawablesWithIntrinsicBounds(null,null,glyph(6,teal),null);syncBtn.setCompoundDrawablePadding(dp(9));
  {String st=syncText.startsWith("الحفظ على الجهاز")?getSharedPreferences("odoo",0).getString("status",syncText):syncText;int w=pending();label(st+(w>0?"\nبانتظار الإرسال: "+w:"")+(syncedAgo().isEmpty()?"":"\nآخر تحديث من النظام "+syncedAgo()),13,muted);}
  second();label("تسجيل حركة",16,ink);
@@ -218,16 +219,29 @@ public class Main extends Activity {
  JSONObject cur=new JSONObject();JSONArray cu=(JSONArray)odoo(s,"res.currency","search_read",new JSONObject().put("domain",new JSONArray("[[\"name\",\"in\",[\"YER\",\"SAR\",\"USD\"]]]")).put("fields",new JSONArray("[\"id\",\"name\"]")).put("context",new JSONObject().put("active_test",false)));
  for(int i=0;i<cu.length();i++)cur.put(cu.getJSONObject(i).getString("name"),cu.getJSONObject(i).getInt("id"));s.put("currencies",cur);
  JSONArray co=find(s,"res.company","[]","[\"currency_id\"]",1);String home=co.length()>0?str(co.getJSONObject(0),"currency_id"):"YER";s.put("home_currency",home).put("synced_at",System.currentTimeMillis());
- JSONObject jr=s.optJSONObject("journals")!=null?s.getJSONObject("journals"):new JSONObject();
+ JSONObject jr=s.optJSONObject("journals")!=null?s.getJSONObject("journals"):new JSONObject(),opts=new JSONObject();
  JSONArray js=find(s,"account.journal","[[\"type\",\"=\",\"cash\"]]","[\"id\",\"name\",\"currency_id\"]",200);
- for(int i=0;i<js.length();i++){JSONObject j=js.getJSONObject(i);String code=j.optJSONArray("currency_id")==null?home:str(j,"currency_id");if(!jr.has(code))jr.put(code,j.getInt("id"));}
+ for(int i=0;i<js.length();i++){JSONObject j=js.getJSONObject(i);String code=j.optJSONArray("currency_id")==null?home:str(j,"currency_id");if(opts.optJSONArray(code)==null)opts.put(code,new JSONArray());opts.getJSONArray(code).put(new JSONArray().put(j.getInt("id")).put(j.optString("name")));}
+ s.put("journal_options",opts);
+ String who=s.optString("fund_hint",s.optString("name"));
+ for(String code:new String[]{"YER","SAR","USD"}){JSONArray o=opts.optJSONArray(code);if(o==null||o.length()==0)continue;int keep=jr.optInt(code);boolean ok=false;for(int i=0;i<o.length();i++)if(o.optJSONArray(i).optInt(0)==keep)ok=true;
+  if(ok&&s.optBoolean("fund_pinned"))continue;int best=fundFor(o,who);jr.put(code,best>0?best:(ok?keep:o.optJSONArray(0).optInt(0)));}
  s.put("journals",jr);}
+ // صندوق المتحصل: يطابق اسمه مع اسم الصندوق (مثل "صندوق تحصيل حسين")
+ static int fundFor(JSONArray options,String who){for(String w:who.split("[\\s•\\-]+")){if(w.length()<3)continue;for(int i=0;i<options.length();i++){JSONArray o=options.optJSONArray(i);if(o.optString(1).contains("تحصيل")&&o.optString(1).contains(w))return o.optInt(0);}}return 0;}
+ String fundName(String code){JSONArray o=session==null||session.optJSONObject("journal_options")==null?null:session.optJSONObject("journal_options").optJSONArray(code);int id=session==null||session.optJSONObject("journals")==null?0:session.optJSONObject("journals").optInt(code);if(o!=null)for(int i=0;i<o.length();i++)if(o.optJSONArray(i).optInt(0)==id)return o.optJSONArray(i).optString(1);return "غير محدد";}
+ void chooseFund(){JSONArray o=session.optJSONObject("journal_options")==null?null:session.optJSONObject("journal_options").optJSONArray("YER");if(o==null||o.length()==0){toast("لا توجد صناديق نقدية، زامن أولًا");return;}
+ String[] names=new String[o.length()];for(int i=0;i<o.length();i++)names[i]=o.optJSONArray(i).optString(1);
+ new AlertDialog.Builder(this).setTitle("صندوق التحصيل").setItems(names,(d,i)->{try{String pick=names[i],hintName=pick.replaceAll(".*تحصيل\\s*","").replaceAll("\\s*-.*","").trim();JSONObject jr=session.getJSONObject("journals");jr.put("YER",o.optJSONArray(i).optInt(0));
+  JSONObject opts=session.getJSONObject("journal_options");for(String c:new String[]{"SAR","USD"}){JSONArray oc=opts.optJSONArray(c);int f=oc==null||hintName.isEmpty()?0:fundFor(oc,hintName);if(f>0)jr.put(c,f);}
+  session.put("fund_pinned",true).put("fund_hint",hintName);save("session",session);home();toast("الصندوق: "+pick);}catch(Exception e){toast("تعذّر حفظ الاختيار");}}).show();}
  int dayBatch(String date,String code)throws Exception{
- String name="ميدان • "+session.optString("name")+" • "+date+" • "+code;
- JSONArray f=find(session,"x_payment_bulk_receipt_wizard","[[\"x_name\",\"=\","+q(name)+"],[\"x_state\",\"=\",\"draft\"]]","[\"id\"]",1);
- if(f.length()>0)return f.getJSONObject(0).getInt("id");
  int journal=session.getJSONObject("journals").optInt(code);if(journal<=0)throw new IOException("لا يوجد صندوق نقدي بعملة "+code);
- return create("x_payment_bulk_receipt_wizard",new JSONObject().put("x_date",date).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_journal_id",journal).put("x_name",name).put("x_state","draft").put("x_notes","أُنشئت من تطبيق ميدان • "+session.optString("name")));}
+ int curId=session.getJSONObject("currencies").getInt(code);
+ // دفعة التحصيل اليومية نفسها للصندوق والتاريخ والعملة، إن كانت مسودة
+ JSONArray f=find(session,"x_payment_bulk_receipt_wizard","[[\"x_date\",\"=\","+q(date)+"],[\"x_journal_id\",\"=\","+journal+"],[\"x_currency_id\",\"=\","+curId+"],[\"x_state\",\"=\",\"draft\"]]","[\"id\"]",1);
+ if(f.length()>0)return f.getJSONObject(0).getInt("id");
+ return create("x_payment_bulk_receipt_wizard",new JSONObject().put("x_date",date).put("x_currency_id",curId).put("x_journal_id",journal).put("x_notes","أُنشئت من تطبيق ميدان • "+session.optString("name")));}
  int note(int batch,String html)throws Exception{Object r=odoo(session,"x_payment_bulk_receipt_wizard","message_post",new JSONObject().put("ids",new JSONArray().put(batch)).put("body",html).put("message_type","comment").put("subtype_xmlid","mail.mt_note"));return r instanceof JSONArray?((JSONArray)r).getInt(0):((Number)r).intValue();}
  static String esc(String v){return v.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");}
  int submitOdoo(JSONObject a)throws Exception{
