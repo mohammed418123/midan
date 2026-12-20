@@ -131,8 +131,8 @@ public class Main extends Activity {
  QuickGrid grid=add(new QuickGrid());
  for(int i=0;i<6;i++){Button b=small(captions[i],icons[i],i==0,acts[i]);b.setTypeface(Typeface.DEFAULT_BOLD);b.setCompoundDrawablePadding(dp(4));grid.addView(b);}
  action("تحصيل جماعي",false,()->new Batch(false));
- label("نسخة تجريبية "+version()+"  •  استخدم بيانات وهمية فقط",13,muted);
- action("تسجيل الخروج",false,()->new AlertDialog.Builder(this).setTitle("تسجيل الخروج؟").setMessage("ستحتاج إلى ملف التفعيل للدخول مجددًا. تبقى حركاتك على الهاتف.").setPositiveButton("خروج",(d,w)->{if(file("session").delete()){chosen=0;login();}else toast("تعذّر الخروج");}).setNegativeButton("إلغاء",null).show());
+ label("ميدان "+version()+"  •  "+session.optString("url").replace("https://",""),13,muted);
+ action("تسجيل الخروج",false,()->new AlertDialog.Builder(this).setTitle("تسجيل الخروج؟").setMessage("ستحتاج إلى إدخال اسم المستخدم والمفتاح مرة أخرى. تبقى حركاتك على الهاتف.").setPositiveButton("خروج",(d,w)->{if(file("session").delete()){chosen=0;login();}else toast("تعذّر الخروج");}).setNegativeButton("إلغاء",null).show());
  }
  <T extends View>T add(T v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);body.addView(v,p);return v;}
  void style(TextView v,int bg,int fg){GradientDrawable d=new GradientDrawable();d.setColor(bg);d.setCornerRadius(dp(13));if(v instanceof EditText){
@@ -146,7 +146,7 @@ public class Main extends Activity {
  Spinner choices(String[] a){Spinner s=add(new Spinner(this,Spinner.MODE_DIALOG));s.setPrompt(a.length==3?"اختيار العملة":a[0].equals("وعد بالسداد")?"نتيجة المتابعة":a[0]);s.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,a));s.setMinimumHeight(dp(50));GradientDrawable box=shape(0xfff6f9fb,12);box.setStroke(dp(1),0xffd3dfe7);s.setBackground(box);return s;}
  public void onCreate(Bundle b){super.onCreate(b);if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);getWindow().setSoftInputMode(16);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);getWindow().setStatusBarColor(ink);
  try{openDb();KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);if(!ks.containsAlias("field")){KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");gen.init(new KeyGenParameterSpec.Builder("field",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());gen.generateKey();}key=(SecretKey)ks.getKey("field",null);
- if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()&&"odoo_test".equals(session.optString("environment"))){home();return;}}login();
+ if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()&&"odoo".equals(session.optString("environment"))){home();return;}}login();
  }catch(Exception e){start("تعذّر فتح التخزين الآمن");label("احتفظ ببيانات التطبيق وراجع المسؤول",16,ink);}}
  boolean active(){return session!=null&&session.optLong("until")>System.currentTimeMillis();}
  File file(String name){return new File(getFilesDir(),name);}
@@ -158,11 +158,79 @@ public class Main extends Activity {
  if(!API.startsWith("https://"))throw new IOException();HttpURLConnection h=(HttpURLConnection)new URL(API).openConnection();try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(10000);h.setReadTimeout(30000);h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");data=new JSONObject().put("ticket",token).put("op",path.substring(1)).put("body",data);
  try(OutputStream out=h.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}if(h.getResponseCode()!=200)throw new IOException();
  try(Scanner s=new Scanner(h.getInputStream(),"UTF-8")){return new JSONObject(s.useDelimiter("\\A").next());}}finally{h.disconnect();}}
- void login(){page=0;session=null;start("تفعيل ميدان");
- label("نسخة اختبار • بيانات وهمية فقط",18,ink);
- label("اختر ملف Midan-Test.txt من التنزيلات لتفعيل حساب التجربة. بعد التفعيل تستطيع الحفظ دون اتصال.",16,muted);
- action("اختيار ملف التفعيل",true,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/*"),77));
+ void login(){page=0;session=null;start("الدخول إلى ميدان");
+ SharedPreferences pref=getSharedPreferences("odoo",0);
+ label("أدخل بيانات حسابك في أودو مرة واحدة. بعدها تحفظ وتزامن بدون إعادة إدخال.",16,muted);
+ field("رابط أودو");EditText url=input("https://اسم-القاعدة.odoo.com");url.setText(pref.getString("url",""));url.setTextDirection(View.TEXT_DIRECTION_LTR);url.setInputType(17);
+ field("اسم المستخدم");EditText user=input("البريد أو اسم الدخول");user.setText(pref.getString("login",""));user.setTextDirection(View.TEXT_DIRECTION_LTR);user.setInputType(33);
+ field("مفتاح API");EditText k=input("المفتاح من إعدادات حسابك في أودو");k.setTextDirection(View.TEXT_DIRECTION_LTR);k.setInputType(129);
+ label("المفتاح من: صورتك في أودو ← التفضيلات ← أمان الحساب ← مفتاح API جديد",13,muted);
+ action("دخول",true,()->{if(url.length()==0||user.length()==0||k.length()==0){toast("أكمل البيانات الثلاث");return;}connect(url.getText().toString(),user.getText().toString(),k.getText().toString());});
  }
+ static String q(String v){return JSONObject.quote(v);}
+ static String str(JSONObject o,String k){Object v=o.opt(k);if(v instanceof String)return (String)v;if(v instanceof JSONArray)return ((JSONArray)v).optString(1);return "";}
+ Object odoo(JSONObject s,String model,String method,JSONObject payload)throws Exception{
+ String base=s.getString("url");if(!base.startsWith("https://"))throw new IOException("الرابط يجب أن يبدأ بـ https");
+ HttpURLConnection h=(HttpURLConnection)new URL(base+"/json/2/"+model+"/"+method).openConnection();
+ try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(15000);h.setReadTimeout(90000);h.setDoOutput(true);
+ h.setRequestProperty("Content-Type","application/json; charset=utf-8");h.setRequestProperty("Authorization","bearer "+s.getString("key"));
+ String dbn=s.optString("db");if(!dbn.isEmpty())h.setRequestProperty("X-Odoo-Database",dbn);
+ if(!payload.has("context"))payload.put("context",new JSONObject().put("lang","ar_001"));
+ try(OutputStream o=h.getOutputStream()){o.write(payload.toString().getBytes("UTF-8"));}
+ int c=h.getResponseCode();InputStream in=c<400?h.getInputStream():h.getErrorStream();String text="";
+ if(in!=null)try(Scanner sc=new Scanner(in,"UTF-8")){sc.useDelimiter("\\A");if(sc.hasNext())text=sc.next();}
+ if(c!=200){String m=text;try{m=new JSONObject(text).optString("message",text);}catch(Exception e){}
+  throw new IOException(c==401||c==403?"اسم المستخدم أو المفتاح غير صحيح":c==404?"الرابط غير صحيح أو النموذج غير موجود":m.length()>180?m.substring(0,180):m);}
+ return text.isEmpty()?JSONObject.NULL:new JSONTokener(text).nextValue();}finally{h.disconnect();}}
+ JSONArray find(JSONObject s,String model,String domain,String fields,int limit)throws Exception{return (JSONArray)odoo(s,model,"search_read",new JSONObject().put("domain",new JSONArray(domain)).put("fields",new JSONArray(fields)).put("limit",limit));}
+ int create(String model,JSONObject vals)throws Exception{return ((JSONArray)odoo(session,model,"create",new JSONObject().put("vals_list",new JSONArray().put(vals)))).getInt(0);}
+ void connect(String url,String login,String k){busy=true;toast("جارٍ الاتصال بأودو");new Thread(()->{try{
+ String u=url.trim().replaceAll("/+$","");if(!u.startsWith("http"))u="https://"+u;
+ JSONObject s=new JSONObject().put("url",u).put("db","").put("login",login.trim()).put("key",k.trim()).put("environment","odoo");
+ JSONArray us=find(s,"res.users","[[\"login\",\"=\","+q(login.trim())+"]]","[\"id\",\"name\"]",1);
+ if(us.length()==0)throw new IOException("اسم المستخدم غير موجود في هذه القاعدة");
+ s.put("id",us.getJSONObject(0).getInt("id")).put("name",us.getJSONObject(0).getString("name"));
+ refreshOdoo(s);
+ getSharedPreferences("odoo",0).edit().putString("url",u).putString("login",login.trim()).apply();
+ runOnUiThread(()->{busy=false;try{enter(s);toast("مرحبًا "+s.optString("name"));}catch(Exception e){toast("تعذّر حفظ الجلسة");}});
+ }catch(Exception e){String m=e.getMessage();runOnUiThread(()->{busy=false;toast(m==null||m.isEmpty()?"تعذّر الاتصال بأودو، تحقق من الرابط والإنترنت":m);});}}).start();}
+ void refreshOdoo(JSONObject s)throws Exception{
+ JSONArray ps=find(s,"res.partner","[[\"customer_rank\",\">\",0],[\"parent_id\",\"=\",false]]","[\"id\",\"name\"]",5000);
+ JSONArray cs=new JSONArray();for(int i=0;i<ps.length();i++){JSONObject x=ps.getJSONObject(i);cs.put(new JSONArray().put(x.getInt("id")).put(x.optString("name")));}
+ s.put("customers",cs);
+ JSONObject cur=new JSONObject();JSONArray cu=(JSONArray)odoo(s,"res.currency","search_read",new JSONObject().put("domain",new JSONArray("[[\"name\",\"in\",[\"YER\",\"SAR\",\"USD\"]]]")).put("fields",new JSONArray("[\"id\",\"name\"]")).put("context",new JSONObject().put("active_test",false)));
+ for(int i=0;i<cu.length();i++)cur.put(cu.getJSONObject(i).getString("name"),cu.getJSONObject(i).getInt("id"));s.put("currencies",cur);
+ JSONArray co=find(s,"res.company","[]","[\"currency_id\"]",1);String home=co.length()>0?str(co.getJSONObject(0),"currency_id"):"YER";
+ JSONObject jr=s.optJSONObject("journals")!=null?s.getJSONObject("journals"):new JSONObject();
+ JSONArray js=find(s,"account.journal","[[\"type\",\"=\",\"cash\"]]","[\"id\",\"name\",\"currency_id\"]",200);
+ for(int i=0;i<js.length();i++){JSONObject j=js.getJSONObject(i);String code=j.optJSONArray("currency_id")==null?home:str(j,"currency_id");if(!jr.has(code))jr.put(code,j.getInt("id"));}
+ s.put("journals",jr);}
+ int dayBatch(String date,String code)throws Exception{
+ String name="ميدان • "+session.optString("name")+" • "+date+" • "+code;
+ JSONArray f=find(session,"x_payment_bulk_receipt_wizard","[[\"x_name\",\"=\","+q(name)+"],[\"x_state\",\"=\",\"draft\"]]","[\"id\"]",1);
+ if(f.length()>0)return f.getJSONObject(0).getInt("id");
+ int journal=session.getJSONObject("journals").optInt(code);if(journal<=0)throw new IOException("لا يوجد صندوق نقدي بعملة "+code);
+ return create("x_payment_bulk_receipt_wizard",new JSONObject().put("x_date",date).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_journal_id",journal).put("x_name",name).put("x_state","draft").put("x_notes","أُنشئت من تطبيق ميدان • "+session.optString("name")));}
+ int note(int batch,String html)throws Exception{Object r=odoo(session,"x_payment_bulk_receipt_wizard","message_post",new JSONObject().put("ids",new JSONArray().put(batch)).put("body",html).put("message_type","comment").put("subtype_xmlid","mail.mt_note"));return r instanceof JSONArray?((JSONArray)r).getInt(0):((Number)r).intValue();}
+ static String esc(String v){return v.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");}
+ int submitOdoo(JSONObject a)throws Exception{
+ String uuid=a.getString("uuid"),kind=a.getString("kind"),date=a.getString("date"),code=a.optString("currency");if(code.isEmpty())code="YER";
+ String tag="ميدان "+uuid,ref=digits(a.optString("ref")),note=a.optString("note").trim();int batch=dayBatch(date,code);
+ if(kind.equals("receipt")){JSONArray f=find(session,"x_payment_bulk_receipt_line","[[\"x_name\",\"=\","+q(tag)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
+  BigDecimal pending=num(a.optString("pending","0"));JSONObject v=new JSONObject().put("x_wizard_id",batch).put("x_partner_id",a.getInt("partner")).put("x_receipt_number",ref.isEmpty()?uuid.substring(0,8):ref).put("x_amount",num(a.getString("amount")).doubleValue()).put("x_pending_amount",pending.doubleValue()).put("x_name",tag);
+  if(pending.signum()>0)v.put("x_pending_reason",a.optString("reason").isEmpty()?"other":a.optString("reason"));if(!note.isEmpty())v.put("x_notes",note);
+  return create("x_payment_bulk_receipt_line",v);}
+ if(kind.equals("pending_deposit")){JSONArray f=find(session,"x_pending_bulk_deposit_line","[[\"x_name\",\"=\","+q(tag)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
+  JSONObject v=new JSONObject().put("x_receipt_wizard_id",batch).put("x_partner_id",a.getInt("partner")).put("x_amount",num(a.getString("amount")).doubleValue()).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_allocation_mode","fifo").put("x_name",tag);
+  if(!ref.isEmpty())v.put("x_reference",ref);if(!note.isEmpty())v.put("x_notes",note);
+  return create("x_pending_bulk_deposit_line",v);}
+ if(kind.equals("clearance")){JSONArray f=find(session,"ir.attachment","[[\"res_model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"description\",\"=\","+q(tag)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
+  String pic=a.optString("photo").replaceFirst("^data:[^,]+,","");if(pic.length()<100)throw new IOException("صورة الإخلاء مفقودة");
+  int id=create("ir.attachment",new JSONObject().put("name","إخلاء "+session.optString("name")+" "+date+".jpg").put("datas",pic).put("res_model","x_payment_bulk_receipt_wizard").put("res_id",batch).put("mimetype","image/jpeg").put("description",tag));
+  note(batch,"<p><b>إخلاء يومي من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>المبلغ: "+esc(a.optString("amount"))+" "+code+(note.isEmpty()?"":"<br/>"+esc(note))+"</p>");return id;}
+ String label=kind.equals("deposit")?"سند إيداع":kind.equals("expense")?"مصروف":"متابعة ميدانية",mark="مرجع ميدان "+uuid.substring(0,8);
+ JSONArray f=find(session,"mail.message","[[\"model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"body\",\"ilike\","+q(mark)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
+ return note(batch,"<p><b>"+label+" من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>"+(a.optString("customer").isEmpty()?"":"العميل: "+esc(a.optString("customer"))+"<br/>")+(kind.equals("visit")?"":"المبلغ: "+esc(a.optString("amount"))+" "+code+"<br/>")+(ref.isEmpty()?"":"الرقم: "+ref+"<br/>")+esc(note)+"<br/><small>"+mark+"</small></p>");}
  void activate(Intent data){
  try(InputStream stream=getContentResolver().openInputStream(data.getData());Scanner scan=new Scanner(stream,"UTF-8")){
  String t=scan.nextLine().trim();if(!t.matches("[0-9a-f]{64}"))throw new IOException();
@@ -196,7 +264,9 @@ public class Main extends Activity {
  busy=true;toast(update?"جارٍ التحقق من التحديثات":"جارٍ تحميل السجل");
  new Thread(()->{try{
  int current=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
- JSONObject r=post(update?"/release":"/list",new JSONObject().put("code",current),session.getString("token"));
+ JSONArray got=find(session,"x_payment_bulk_receipt_line","[[\"x_name\",\"like\",\"ميدان \"],[\"create_uid\",\"=\","+session.getInt("id")+"]]","[\"x_partner_id\",\"x_amount\",\"x_receipt_number\",\"x_notes\",\"create_date\",\"x_currency_id\"]",200);
+ JSONArray items=new JSONArray();for(int i=0;i<got.length();i++){JSONObject g=got.getJSONObject(i);items.put(new JSONObject().put("kind","receipt").put("date",str(g,"create_date").split(" ")[0]).put("customer",str(g,"x_partner_id")).put("amount",g.opt("x_amount")).put("currency",str(g,"x_currency_id")).put("ref",str(g,"x_receipt_number")).put("note",str(g,"x_notes")));}
+ JSONObject r=new JSONObject().put("items",items);
  if(update&&r.getInt("code")>current){
  byte[] bytes=android.util.Base64.decode(r.getString("apk"),2);
  File f=new File(getCacheDir(),"Midan.apk");try(FileOutputStream out=new FileOutputStream(f)){out.write(bytes);}
@@ -206,10 +276,10 @@ public class Main extends Activity {
  runOnUiThread(()->{busy=false;if(update){toast(r.optInt("code")==current?"لديك أحدث إصدار":"لا يوجد إصدار أحدث منشور");return;}
  page=2;start("المستلم على الخادم");action("العودة للرئيسية",false,()->home());JSONArray list=r.optJSONArray("items");if(list==null||list.length()==0)label("لم تصل أي مسودات بعد",17,muted);else for(int i=0;i<list.length();i++){JSONObject a=list.optJSONObject(i);int idx=Arrays.asList(codes).indexOf(a.optString("kind"));if(idx<0)continue;TextView v=label(types[idx]+" • "+a.optString("date")+"\n"+a.optString("customer")+" "+a.optString("amount")+" "+a.optString("currency")+"\n"+a.optString("ref")+" "+a.optString("note")+(a.optBoolean("attached")?" • صورة مستلمة":""),16,ink);style(v,Color.WHITE,ink);}});
  }catch(Exception e){runOnUiThread(()->{busy=false;toast("تعذّر الاتصال أو التحقق. لم تتغير المسودات");});}}).start();}
- void enter(JSONObject s)throws Exception{s.put("demo",demo).put("until",System.currentTimeMillis()+604800000L);save("session",s);session=s;home();}
+ void enter(JSONObject s)throws Exception{s.put("demo",demo).put("until",System.currentTimeMillis()+315360000000L);save("session",s);session=s;home();}
  String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "";}}
  android.database.sqlite.SQLiteDatabase db;
- String syncText="الحفظ على الجهاز • الربط التجريبي غير مفعّل";
+ String syncText="الحفظ على الجهاز • اضغط مزامنة أودو للإرسال";
  void openDb(){
  db=openOrCreateDatabase("midan.db",MODE_PRIVATE,null);
  db.execSQL("CREATE TABLE IF NOT EXISTS entries(owner TEXT,id TEXT,stage INTEGER NOT NULL,summary BLOB NOT NULL,PRIMARY KEY(owner,id))");
@@ -357,21 +427,15 @@ public class Main extends Activity {
  if(attachment.optBoolean("attached"))try{field("صورة المستند");byte[] b=android.util.Base64.decode(imageFor(attachment),2);ImageView v=add(new ImageView(this));v.setAdjustViewBounds(true);v.setImageBitmap(BitmapFactory.decodeByteArray(b,0,b.length));}catch(Exception e){toast("تعذّر فتح الصورة");}}
  void sync(){if(!active()){login();return;}busy=true;ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);foot.addView(progress,0);toast("جارٍ فحص الاتصال");new Thread(()->{
  String status="تعذّر الاتصال • الحركات محفوظة على الهاتف";
- try{String t=session.getString("token");
- if(!getSharedPreferences("imports",0).getBoolean(prefix(),false)){
- JSONArray old=post("/legacy",new JSONObject(),t).getJSONArray("items");for(int i=0;i<old.length();i++)insertRecord(old.getJSONObject(i),-1);
- getSharedPreferences("imports",0).edit().putBoolean(prefix(),true).apply();}
- JSONObject check=post("/check",new JSONObject(),t);
- if(!check.optBoolean("ready"))status="الجسر متصل • أودو التجريبي غير متاح، لم تُرسل الحركات";
- else{int n=0,failed=0;
+ try{find(session,"res.currency","[[\"name\",\"=\",\"YER\"]]","[\"id\"]",1);
+ int n=0,failed=0;String last="";
  for(JSONObject a:rows()){if(a.optInt("stage")!=0)continue;
- try{String id=a.getString("uuid");a.put("photo",imageFor(a));a.remove("stage");a.remove("attached");
- JSONObject ack=post("/submit",a,t);int rid=ack.optInt("odoo_id");
- if(rid<=0||!id.equals(ack.optString("uuid"))||!"draft".equals(ack.optString("state")))throw new IOException();
+ try{String id=a.getString("uuid");a.put("photo",imageFor(a));int rid=submitOdoo(a);if(rid<=0)throw new IOException();
  db.execSQL("UPDATE entries SET stage=? WHERE owner=? AND id=? AND stage=0",new Object[]{rid,prefix(),id});n++;
- }catch(Exception e){failed++;}}
- status="استلم أودو "+n+" مسودة • تعذّر إرسال "+failed;}
- }catch(Exception e){}
+ }catch(Exception e){failed++;last=e.getMessage();}}
+ status=failed==0?"✓ وصلت إلى أودو "+n+" حركة":"وصلت "+n+" • تعذّر "+failed+(last==null?"":" • "+last);
+ try{refreshOdoo(session);save("session",session);}catch(Exception e){}
+ }catch(Exception e){status="تعذّر الاتصال بأودو • "+(e.getMessage()==null?"تحقق من الإنترنت":e.getMessage())+" • الحركات محفوظة على الهاتف";}
  final String message=status;runOnUiThread(()->{busy=false;syncText=message;home();});}).start();}
  String today(){return new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());}
  String digits(String s){StringBuilder v=new StringBuilder();for(char c:s.trim().toCharArray())v.append(Character.isDigit(c)?(char)(48+Character.digit(c,10)):c=='٫'?'.':c);return v.toString();}
