@@ -175,7 +175,7 @@ public class Main extends Activity {
  cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
   public void onAvailable(android.net.Network n){runOnUiThread(()->{autoTried=false;if(root!=null)root.postDelayed(()->autoSync(),4000);});}
   public void onLost(android.net.Network n){runOnUiThread(()->{if(active()&&!busy&&page==1){syncText="بدون إنترنت • الحركات تُحفظ على الهاتف وتُرسل عند رجوع الاتصال";home();}});}});}catch(Exception e){}}
- static final String GATE="https://red-planet-odoo-mcp.vercel.app/api/midan"; // بوابة ميدان المركزية في الموصل
+ static final String GATE="https://br-summer-base-behtafqn-odoomcp.compute.c-9.us-east-2.aws.neon.tech/api/midan"; // بوابة ميدان المركزية في الموصل
  void login(){page=0;session=null;start("الدخول إلى ميدان");
  SharedPreferences pref=getSharedPreferences("odoo",0);
  label("أدخل رمز الشركة ورقم جوالك ورقم بطاقتك كما في ملف التوظيف. بعد موافقة المدير تبدأ العمل.",16,muted);
