@@ -57,6 +57,10 @@ public class Main extends Activity {
  }
  }
  Adaptive panes;
+ LinearLayout grid(){LinearLayout r=add(new LinearLayout(this));r.setOrientation(0);r.setBaselineAligned(false);return r;}
+ LinearLayout cell(LinearLayout row,float weight){LinearLayout c=new LinearLayout(this);c.setOrientation(1);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,weight);if(row.getChildCount()>0)lp.setMarginStart(dp(8));row.addView(c,lp);return c;}
+ TextView mini(String s){TextView t=label(s,12,muted);t.setTypeface(Typeface.DEFAULT_BOLD);((LinearLayout.LayoutParams)t.getLayoutParams()).topMargin=dp(8);return t;}
+ <T extends TextView>T compact(T v){v.setMinHeight(dp(44));v.setMinimumHeight(dp(44));v.setPadding(dp(10),dp(4),dp(10),dp(4));((LinearLayout.LayoutParams)v.getLayoutParams()).topMargin=dp(3);return v;}
  LinearLayout column(Adaptive a){LinearLayout box=new LinearLayout(this);box.setOrientation(1);a.addView(box,new LinearLayout.LayoutParams(-1,-2));return box;}
  void second(){body=column(panes);}
  class QuickGrid extends ViewGroup{
@@ -398,25 +402,33 @@ public class Main extends Activity {
   body=modal;page=3;
  }else{page=3;start(mode?"توريد المعلّقات":"تحصيل جماعي");}
  JSONArray arr=session.optJSONArray("customers");for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);customers.put(a.optString(1)+" • "+a.optInt(0),a.optInt(0));}
- LinearLayout top=body;Adaptive dates=add(new Adaptive(265));body=column(dates);field("التاريخ");day=input("تاريخ الدفعة");day.setText(today());day.setTextDirection(View.TEXT_DIRECTION_LTR);day.setTextSize(14);day.setFocusable(false);
+ LinearLayout top=body;LinearLayout dates=quick?grid():null;Adaptive ad=quick?null:add(new Adaptive(265));body=quick?cell(dates,1):column(ad);if(quick)mini("التاريخ");else field("التاريخ");day=input("تاريخ الدفعة");if(quick)compact(day);day.setText(today());day.setTextDirection(View.TEXT_DIRECTION_LTR);day.setTextSize(14);day.setFocusable(false);
  day.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(Main.this,(x,y,m,z)->{day.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z));refresh();},c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
- body=column(dates);field("العملة");currency=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});currency.setSelection(chosen);body=top;
+ body=quick?cell(dates,1.2f):column(ad);if(quick)mini("العملة");else field("العملة");currency=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});currency.setSelection(chosen);if(quick){currency.setMinimumHeight(dp(44));((LinearLayout.LayoutParams)currency.getLayoutParams()).topMargin=dp(3);}body=top;
  if(mode)label("اترك رقم السند فارغًا للتوريد من الأقدم أولًا.",14,muted);
  if(!quick)second();LinearLayout screen=body;if(!quick)body=foot;
- total=label("",13,ink);total.setBackground(shape(0xffe3f6f0,12));total.setPadding(dp(4),dp(5),dp(4),dp(5));total.setGravity(Gravity.CENTER);total.setTypeface(Typeface.DEFAULT_BOLD);body=screen;
+ total=label("",13,ink);total.setBackground(shape(0xffe3f6f0,12));total.setPadding(dp(4),dp(5),dp(4),dp(5));total.setGravity(Gravity.CENTER);total.setTypeface(Typeface.DEFAULT_BOLD);if(quick)total.setVisibility(8);body=screen;
  
  group=add(new LinearLayout(Main.this));group.setOrientation(1);
  line();currency.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,View v,int i,long id){refresh();}public void onNothingSelected(AdapterView<?> p){}});
 
- hint=label(quick?"مرفق السند • اختياري":"مرفق الدفعة • اختياري",15,muted);preview=add(new ImageView(Main.this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(160));
- pictureControls();
+ if(quick){LinearLayout back=body;LinearLayout att=grid();att.setGravity(Gravity.CENTER_VERTICAL);((LinearLayout.LayoutParams)att.getLayoutParams()).topMargin=dp(10);body=att;
+  hint=label("مرفق السند • اختياري",13,muted);pictureControls();
+  for(int i=0;i<att.getChildCount();i++){View v=att.getChildAt(i);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(i==0?0:-2,-2,i==0?1:0);if(i>0)lp.setMarginStart(dp(6));v.setLayoutParams(lp);if(v instanceof Button){Button b=(Button)v;b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));b.setTextSize(13);b.setPadding(dp(12),0,dp(12),0);}}
+  ((Button)att.getChildAt(1)).setText("📎  إرفاق صورة");removePicture.setText("إزالة");
+  body=back;preview=add(new ImageView(Main.this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(120));
+ }else{
+ hint=label("مرفق الدفعة • اختياري",15,muted);preview=add(new ImageView(Main.this));preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(160));
+ pictureControls();}
  if(quick){
   body=homeBody;
-  editor=new AlertDialog.Builder(Main.this).setTitle("سند تحصيل جديد").setView(modalScroll)
+  TextView head=new TextView(Main.this);head.setText("سند تحصيل جديد");head.setTextSize(19);head.setTypeface(Typeface.DEFAULT_BOLD);head.setTextColor(ink);head.setGravity(Gravity.RIGHT);head.setPadding(dp(18),dp(16),dp(18),dp(2));
+  editor=new AlertDialog.Builder(Main.this).setCustomTitle(head).setView(modalScroll)
    .setNegativeButton("إلغاء",(d,w)->{}).setPositiveButton("حفظ السند",null).create();
   editor.setCanceledOnTouchOutside(false);
   editor.show();
   editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->commit());
+  Line first=current;if(first!=null&&first.customer().isEmpty())first.who.postDelayed(()->{if(editor.isShowing()&&first.customer().isEmpty())first.who.performClick();},250);
   Window w=editor.getWindow();w.getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
   w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   View host=root;Runnable resize=()->{if(!editor.isShowing())return;int available=host.getWidth();float density=getResources().getDisplayMetrics().density;if(available>0)w.setLayout(dp(receiptDialogWidth((int)(available/density))),-2);};
@@ -475,15 +487,23 @@ public class Main extends Activity {
  l.heading.setOnClickListener(v->expand(l,l.who));
  l.fields=add(new LinearLayout(Main.this));l.fields.setOrientation(1);body=l.fields;
  
- label("العميل",14,muted);l.who=add(new AutoCompleteTextView(Main.this));style(l.who,Color.WHITE,ink);l.who.setHint("اختر العميل  ▾");l.who.setThreshold(1);l.who.setSingleLine(true);l.who.setEllipsize(TextUtils.TruncateAt.END);
+ LinearLayout r1=quick?grid():null;if(quick){l.heading.setVisibility(8);l.box.setBackground(null);l.box.setPadding(0,0,0,0);body=cell(r1,1.7f);mini("العميل");}else label("العميل",14,muted);l.who=add(new AutoCompleteTextView(Main.this));style(l.who,Color.WHITE,ink);if(quick)compact(l.who);l.who.setHint("اختر العميل  ▾");l.who.setThreshold(1);l.who.setSingleLine(true);l.who.setEllipsize(TextUtils.TruncateAt.END);
  l.who.setAdapter(new ArrayAdapter<String>(Main.this,android.R.layout.simple_dropdown_item_1line,new ArrayList<>(customers.keySet())));l.who.setFocusable(false);l.who.setOnClickListener(v->pickCustomer(l.who,customers.keySet(),()->{l.ref.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(l.ref,0);}));
- label(settlement?"رقم السند المعلّق":"رقم السند",14,muted);l.ref=input(settlement?"فارغ للأقدم":"رقم السند اليدوي");
- LinearLayout fields=body;Adaptive amounts=add(new Adaptive(240));body=column(amounts);label(settlement?"مبلغ التوريد":"قيمة السند",14,muted);l.amount=input("0");l.amount.setInputType(8194);
+ if(quick){body=cell(r1,1);mini("رقم السند");}else label(settlement?"رقم السند المعلّق":"رقم السند",14,muted);l.ref=input(settlement?"فارغ للأقدم":quick?"رقم":"رقم السند اليدوي");if(quick){compact(l.ref);body=l.fields;}
+ LinearLayout fields=body;
+ if(quick){LinearLayout r2=grid();body=cell(r2,1);mini("قيمة السند");l.amount=compact(input("0"));body=cell(r2,1);mini("المعلّق");l.hold=compact(input("0"));body=cell(r2,1);mini("المورّد");l.delivered=compact(input("0"));
+  for(EditText e:new EditText[]{l.amount,l.hold,l.delivered}){e.setInputType(8194);e.setGravity(Gravity.CENTER);e.setTextDirection(View.TEXT_DIRECTION_LTR);}
+  body=fields;
+ }else{
+ Adaptive amounts=add(new Adaptive(240));body=column(amounts);label(settlement?"مبلغ التوريد":"قيمة السند",14,muted);l.amount=input("0");l.amount.setInputType(8194);
  if(!settlement){body=column(amounts);label("المعلّق",14,muted);}l.hold=input("0");l.hold.setInputType(8194);
- body=fields;
- if(quick){label("المبلغ المورّد من هذا السند",14,muted);l.delivered=input("0");l.delivered.setInputType(8194);}
+ body=fields;}
+ if(quick){l.actual=label("",15,teal);style(l.actual,0xffe4f6ee,teal);l.actual.setTextSize(14);l.actual.setGravity(Gravity.CENTER);l.actual.setTypeface(Typeface.DEFAULT_BOLD);((LinearLayout.LayoutParams)l.actual.getLayoutParams()).topMargin=dp(10);
+  LinearLayout r3=grid();body=cell(r3,1);l.reason=choices(reasons);l.reason.setMinimumHeight(dp(44));body=cell(r3,1.4f);l.note=compact(input("ملاحظات اختيارية"));body=fields;
+  ((View)l.reason.getParent()).setVisibility(8);l.reason.setVisibility(8);
+ }else{
  l.reason=choices(reasons);l.reason.setVisibility(8);if(settlement)l.hold.setVisibility(8);
- l.actual=label("",16,teal);style(l.actual,0xffe4f6ee,teal);l.actual.setTextSize(15);l.note=input("ملاحظات اختيارية");
+ l.actual=label("",16,teal);style(l.actual,0xffe4f6ee,teal);l.actual.setTextSize(15);l.note=input("ملاحظات اختيارية");}
  l.who.setOnItemClickListener((p,v,i,id)->{l.ref.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(l.ref,0);});
  l.who.setImeOptions(5);l.ref.setImeOptions(5);l.amount.setImeOptions(5);l.hold.setImeOptions(5);l.note.setImeOptions(6);l.note.setImeActionLabel("عميل آخر",6);
  l.ref.setOnEditorActionListener((v,id,e)->{if(id!=5)return false;l.amount.requestFocus();return true;});
@@ -529,7 +549,7 @@ public class Main extends Activity {
  l.over=left.signum()>0;l.actual.setText("المتاح "+fmt(available)+"   •   "+(left.signum()>0?"المبلغ أكبر من المعلّق":"المتبقي "+fmt(available.subtract(amount))));
  if(strict&&left.signum()>0)throw new IllegalArgumentException(tag+" • المبلغ يتجاوز المعلّق المتاح");
  }else{
- l.reason.setVisibility(hold.signum()>0?0:8);
+ l.reason.setVisibility(hold.signum()>0?0:8);if(quick)((View)l.reason.getParent()).setVisibility(hold.signum()>0?0:8);
  boolean dup=!ref.isEmpty()&&!refs.add(ref);
  l.actual.setText(dup?"رقم السند مكرر":net.signum()<0?"المعلّق أكبر من السند":"التحصيل الفعلي   "+fmt(net)+" "+cur());
  if(strict&&(dup||net.signum()<0||hold.signum()>0&&l.reason.getSelectedItemPosition()==0))throw new IllegalArgumentException(tag+" • "+(dup?"رقم مكرر":net.signum()<0?"راجع المعلّق":"حدد سبب التعليق"));
