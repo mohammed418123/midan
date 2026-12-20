@@ -257,17 +257,32 @@ public class Main extends Activity {
   JSONObject v=new JSONObject().put("x_receipt_wizard_id",batch).put("x_partner_id",a.getInt("partner")).put("x_amount",num(a.getString("amount")).doubleValue()).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_allocation_mode","fifo").put("x_name",tag);
   if(!ref.isEmpty())v.put("x_reference",ref);if(!note.isEmpty())v.put("x_notes",note);
   return create("x_pending_bulk_deposit_line",v);}
- if(kind.equals("clearance")){String[] pics=a.optString("photo").split("\\|");String[] titles={"إشعار الإخلاء","ورقة التحصيل"};int id=0;
+ if(kind.equals("clearance")){String[] pics=a.optString("photo").split("\\|");String[] titles={"إشعار الإخلاء","ورقة التحصيل"};
   boolean any=false;for(String x:pics)if(x.length()>100)any=true;if(!any)throw new IOException("الصور مفقودة");
+  int eb=clearanceBatch(batch,date,code);
+  String text=a.optBoolean("photos_only")?"صور التحصيل والإخلاء من ميدان • "+session.optString("name")+" • بانتظار الإدخال والمراجعة":"إخلاء يومي من ميدان • "+session.optString("name")+" • المبلغ "+a.optString("amount")+" "+code+(note.isEmpty()?"":" • "+note);
+  appendNote("x_rp_expense_batch",eb,text+" ["+tag+"]",tag);
+  int first=0;
   for(int i=0;i<pics.length&&i<2;i++){String pic=pics[i].replaceFirst("^data:[^,]+,","");if(pic.length()<100)continue;String t=tag+"#"+i;
-   JSONArray f=find(session,"ir.attachment","[[\"res_model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"description\",\"=\","+q(t)+"]]","[\"id\"]",1);
-   int aid=f.length()>0?f.getJSONObject(0).getInt("id"):create("ir.attachment",new JSONObject().put("name",titles[i]+" - "+session.optString("name")+" - "+date+".jpg").put("datas",pic).put("res_model","x_payment_bulk_receipt_wizard").put("res_id",batch).put("mimetype","image/jpeg").put("description",t));
-   if(id==0)id=aid;if(f.length()>0&&i==pics.length-1)return id;}
-  if(a.optBoolean("photos_only"))note(batch,"<p><b>صور التحصيل والإخلاء من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>بانتظار الإدخال والمراجعة في النظام</p>");
-  else note(batch,"<p><b>إخلاء يومي من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>المبلغ: "+esc(a.optString("amount"))+" "+code+(note.isEmpty()?"":"<br/>"+esc(note))+"</p>");return id;}
- String label=kind.equals("deposit")?"سند إيداع":kind.equals("expense")?"مصروف":"متابعة ميدانية",mark="مرجع ميدان "+uuid.substring(0,8);
- JSONArray f=find(session,"mail.message","[[\"model\",\"=\",\"x_payment_bulk_receipt_wizard\"],[\"res_id\",\"=\","+batch+"],[\"body\",\"ilike\","+q(mark)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
- return note(batch,"<p><b>"+label+" من ميدان</b> • "+esc(session.optString("name"))+" • "+date+"<br/>"+(a.optString("customer").isEmpty()?"":"العميل: "+esc(a.optString("customer"))+"<br/>")+(kind.equals("visit")?"":"المبلغ: "+esc(a.optString("amount"))+" "+code+"<br/>")+(ref.isEmpty()?"":"الرقم: "+ref+"<br/>")+esc(note)+"<br/><small>"+mark+"</small></p>");}
+   JSONArray f=find(session,"ir.attachment","[[\"description\",\"=\","+q(t)+"]]","[\"id\"]",1);
+   int aid;if(f.length()>0){aid=f.getJSONObject(0).getInt("id");write("ir.attachment",aid,new JSONObject().put("res_model","x_rp_expense_batch").put("res_id",eb));}
+   else aid=create("ir.attachment",new JSONObject().put("name",titles[i]+" - "+session.optString("name")+" - "+date+".jpg").put("datas",pic).put("res_model","x_rp_expense_batch").put("res_id",eb).put("mimetype","image/jpeg").put("description",t));
+   // صور الإخلاء والمرفقات: تظهر أيضًا في دفعة التحصيل اليومي (مرفقات الإخلاء والتحصيل)
+   write("x_rp_expense_batch",eb,new JSONObject().put("x_image_ids",new JSONArray().put(new JSONArray().put(4).put(aid))));
+   if(first==0)first=aid;}
+  return first;}
+ String label=kind.equals("deposit")?"سند إيداع":kind.equals("expense")?"مصروف":"متابعة ميدانية";
+ appendNote("x_payment_bulk_receipt_wizard",batch,label+" من ميدان • "+date+(a.optString("customer").isEmpty()?"":" • "+a.optString("customer"))+(kind.equals("visit")?"":" • "+a.optString("amount")+" "+code)+(ref.isEmpty()?"":" • رقم "+ref)+(note.isEmpty()?"":" • "+note)+" ["+tag+"]",tag);
+ return batch;}
+ void write(String model,int id,JSONObject vals)throws Exception{odoo(session,model,"write",new JSONObject().put("ids",new JSONArray().put(id)).put("vals",vals));}
+ // يضيف سطرًا إلى الملاحظات العامة مرة واحدة فقط (لا يتكرر عند إعادة الإرسال)
+ void appendNote(String model,int id,String line,String tag)throws Exception{JSONArray r=find(session,model,"[[\"id\",\"=\","+id+"]]","[\"x_notes\"]",1);String old=r.length()>0?str(r.getJSONObject(0),"x_notes"):"";if(old.contains(tag))return;write(model,id,new JSONObject().put("x_notes",old.isEmpty()?line:old+"\n"+line));}
+ // الإخلاء اليومي (x_rp_expense_batch) المرتبط بدفعة التحصيل لنفس اليوم والصندوق
+ int clearanceBatch(int batch,String date,String code)throws Exception{
+ JSONArray f=find(session,"x_rp_expense_batch","[[\"x_receipt_wizard_id\",\"=\","+batch+"],[\"x_state\",\"=\",\"draft\"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
+ JSONObject v=new JSONObject().put("x_date",date).put("x_journal_id",session.getJSONObject("journals").getInt(code)).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_receipt_wizard_id",batch).put("x_state","draft");
+ try{JSONArray e=find(session,"hr.employee","[[\"user_id\",\"=\","+session.getInt("id")+"]]","[\"id\"]",1);if(e.length()>0)v.put("x_collector_id",e.getJSONObject(0).getInt("id"));}catch(Exception ignore){}
+ return create("x_rp_expense_batch",v);}
  void activate(Intent data){
  try(InputStream stream=getContentResolver().openInputStream(data.getData());Scanner scan=new Scanner(stream,"UTF-8")){
  String t=scan.nextLine().trim();if(!t.matches("[0-9a-f]{64}"))throw new IOException();
