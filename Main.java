@@ -146,6 +146,7 @@ public class Main extends Activity {
  Spinner choices(String[] a){Spinner s=add(new Spinner(this,Spinner.MODE_DIALOG));s.setPrompt(a.length==3?"اختيار العملة":a[0].equals("وعد بالسداد")?"نتيجة المتابعة":a[0]);s.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,a));s.setMinimumHeight(dp(50));GradientDrawable box=shape(0xfff6f9fb,12);box.setStroke(dp(1),0xffd3dfe7);s.setBackground(box);return s;}
  public void onCreate(Bundle b){super.onCreate(b);if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);getWindow().setSoftInputMode(16);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);getWindow().setStatusBarColor(ink);
  try{openDb();KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);if(!ks.containsAlias("field")){KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");gen.init(new KeyGenParameterSpec.Builder("field",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());gen.generateKey();}key=(SecretKey)ks.getKey("field",null);
+ watchNetwork();
  if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()&&"odoo".equals(session.optString("environment"))){home();return;}}login();
  }catch(Exception e){start("تعذّر فتح التخزين الآمن");label("احتفظ ببيانات التطبيق وراجع المسؤول",16,ink);}}
  boolean active(){return session!=null&&session.optLong("until")>System.currentTimeMillis();}
@@ -158,6 +159,14 @@ public class Main extends Activity {
  if(!API.startsWith("https://"))throw new IOException();HttpURLConnection h=(HttpURLConnection)new URL(API).openConnection();try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(10000);h.setReadTimeout(30000);h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");data=new JSONObject().put("ticket",token).put("op",path.substring(1)).put("body",data);
  try(OutputStream out=h.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}if(h.getResponseCode()!=200)throw new IOException();
  try(Scanner s=new Scanner(h.getInputStream(),"UTF-8")){return new JSONObject(s.useDelimiter("\\A").next());}}finally{h.disconnect();}}
+ // مزامنة تلقائية: كل حركة تُحفظ أولًا على الهاتف، وتُرسل وحدها عند رجوع الإنترنت
+ boolean autoTried;
+ int pending(){if(session==null)return 0;try(android.database.Cursor c=db.rawQuery("SELECT COUNT(*) FROM entries WHERE owner=? AND stage=0",new String[]{prefix()})){return c.moveToFirst()?c.getInt(0):0;}catch(Exception e){return 0;}}
+ void autoSync(){if(autoTried||busy||!active()||page!=1||pending()==0)return;autoTried=true;toast("رجع الإنترنت • جارٍ إرسال "+pending()+" حركة");sync();}
+ void watchNetwork(){try{android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+ cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
+  public void onAvailable(android.net.Network n){runOnUiThread(()->{autoTried=false;if(root!=null)root.postDelayed(()->autoSync(),4000);});}
+  public void onLost(android.net.Network n){runOnUiThread(()->{if(active()&&!busy&&page==1){syncText="بدون إنترنت • الحركات تُحفظ على الهاتف وتُرسل عند رجوع الاتصال";home();}});}});}catch(Exception e){}}
  void login(){page=0;session=null;start("الدخول إلى ميدان");
  SharedPreferences pref=getSharedPreferences("odoo",0);
  label("أدخل بيانات حسابك في أودو مرة واحدة. بعدها تحفظ وتزامن بدون إعادة إدخال.",16,muted);
