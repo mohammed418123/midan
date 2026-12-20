@@ -131,7 +131,7 @@ public class Main extends Activity {
  Runnable[] acts={()->new Batch(false,true),()->form(1),()->new Batch(true),()->form(3),()->form(4),()->form(2)};
  QuickGrid grid=add(new QuickGrid());
  for(int i=0;i<6;i++){Button b=small(captions[i],icons[i],i==0,acts[i]);b.setTypeface(Typeface.DEFAULT_BOLD);b.setCompoundDrawablePadding(dp(4));grid.addView(b);}
- action("تحصيل جماعي",false,()->new Batch(false));
+ action("تحصيل جماعي",false,()->new Batch(false));action("كشف حساب عميل",false,()->chooseStatement());
  label("ميدان "+version()+"  •  "+session.optString("url").replace("https://",""),13,muted);
  action("تسجيل الخروج",false,()->new AlertDialog.Builder(this).setTitle("تسجيل الخروج؟").setMessage("ستحتاج إلى إدخال اسم المستخدم والمفتاح مرة أخرى. تبقى حركاتك على الهاتف.").setPositiveButton("خروج",(d,w)->{if(file("session").delete()){chosen=0;login();}else toast("تعذّر الخروج");}).setNegativeButton("إلغاء",null).show());
  }
@@ -454,6 +454,7 @@ public class Main extends Activity {
  }catch(Exception e){failed++;last=e.getMessage();}}
  status=failed==0?(n==0?"✓ متزامن مع أودو":"✓ وصلت إلى أودو "+n+" حركة"):"وصلت "+n+" • تعذّر "+failed+(last==null?"":" • "+last);
  try{refreshOdoo(session);save("session",session);}catch(Exception e){}
+ try{JSONObject st=statements();if(System.currentTimeMillis()-st.optLong("at")>6*3600000L)fetchStatements(0);}catch(Exception e){}
  }catch(Exception e){status="تعذّر الاتصال بأودو • "+(e.getMessage()==null?"تحقق من الإنترنت":e.getMessage())+" • الحركات محفوظة على الهاتف";}
  try{getSharedPreferences("odoo",0).edit().putString("status",status).apply();}catch(Exception e){}
  return status;}}
@@ -463,6 +464,51 @@ public class Main extends Activity {
  void scheduleBackground(){try{android.app.job.JobScheduler js=(android.app.job.JobScheduler)getSystemService(JOB_SCHEDULER_SERVICE);
  if(js.getPendingJob(160)!=null)return;
  js.schedule(new android.app.job.JobInfo.Builder(160,new ComponentName(this,MidanJob.class)).setPeriodic(15*60*1000L).setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());}catch(Exception e){}}
+ // ===== كشف حساب العميل: حركات الذمم المرحّلة من أودو، محفوظة على الهاتف =====
+ static final int STATEMENT_DAYS=180;
+ JSONObject statements(){try{if(file(prefix()+"statements").exists())return read(prefix()+"statements");}catch(Exception e){}return new JSONObject();}
+ // partner=0: كل العملاء (تحديث دوري)، وإلا عميل واحد
+ void fetchStatements(int partner)throws Exception{synchronized(STATEMENT_LOCK){
+ String since=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(System.currentTimeMillis()-STATEMENT_DAYS*86400000L));
+ String dom="[[\"parent_state\",\"=\",\"posted\"],[\"account_id.account_type\",\"=\",\"asset_receivable\"],[\"date\",\">=\","+q(since)+"]"+(partner>0?",[\"partner_id\",\"child_of\","+partner+"]":"")+"]";
+ JSONArray got=(JSONArray)odoo(session,"account.move.line","search_read",new JSONObject().put("domain",new JSONArray(dom)).put("fields",new JSONArray("[\"date\",\"move_name\",\"name\",\"ref\",\"debit\",\"credit\",\"partner_id\"]")).put("limit",partner>0?3000:30000).put("order","date,id"));
+ Map<Integer,Integer> parent=new HashMap<>();JSONArray arr=session.optJSONArray("customers");Set<Integer> known=new HashSet<>();if(arr!=null)for(int i=0;i<arr.length();i++)known.add(arr.optJSONArray(i).optInt(0));
+ JSONObject st=statements(),lines=st.optJSONObject("lines")==null?new JSONObject():st.getJSONObject("lines");
+ JSONObject fresh=new JSONObject();
+ for(int i=0;i<got.length();i++){JSONObject g=got.getJSONObject(i);JSONArray pa=g.optJSONArray("partner_id");if(pa==null)continue;int pid=partner>0?partner:pa.optInt(0);if(partner==0&&!known.contains(pid))continue;
+  String label=str(g,"ref");if(label.isEmpty())label=str(g,"name");
+  JSONArray row=new JSONArray().put(str(g,"date")).put(str(g,"move_name")).put(label.length()>60?label.substring(0,60):label).put(g.optDouble("debit",0)).put(g.optDouble("credit",0));
+  JSONArray list=fresh.optJSONArray(String.valueOf(pid));if(list==null){list=new JSONArray();fresh.put(String.valueOf(pid),list);}list.put(row);}
+ if(partner>0){lines.put(String.valueOf(partner),fresh.optJSONArray(String.valueOf(partner))==null?new JSONArray():fresh.getJSONArray(String.valueOf(partner)));st.put("at_"+partner,System.currentTimeMillis());}
+ else{lines=fresh;st.put("at",System.currentTimeMillis());}
+ st.put("since",since).put("lines",lines);save(prefix()+"statements",st);}}
+ static final Object STATEMENT_LOCK=new Object();
+ void chooseStatement(){if(session==null)return;Map<String,Integer> ids=new LinkedHashMap<>();JSONArray arr=session.optJSONArray("customers");for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);ids.put(a.optString(1)+" • "+a.optInt(0),a.optInt(0));}
+ AutoCompleteTextView tmp=new AutoCompleteTextView(this);pickCustomer(tmp,ids.keySet(),()->{Integer id=ids.get(tmp.getText().toString());if(id!=null)statement(id,tmp.getText().toString().replaceAll(" • [0-9]+$",""));});}
+ void statement(int partner,String name){page=2;start("كشف حساب");action("العودة للرئيسية",false,()->home());
+ label(name,20,ink);
+ JSONObject st=statements();JSONArray rows=st.optJSONObject("lines")==null?null:st.getJSONObject("lines").optJSONArray(String.valueOf(partner));if(rows==null)rows=new JSONArray();
+ double now=0;JSONArray arr=session.optJSONArray("customers");for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);if(a.optInt(0)==partner)now=a.optDouble(2,0);}
+ double moves=0;for(int i=0;i<rows.length();i++){JSONArray r=rows.optJSONArray(i);moves+=r.optDouble(3)-r.optDouble(4);}
+ double run=now-moves;String cur=session.optString("home_currency","YER");
+ long at=Math.max(st.optLong("at"),st.optLong("at_"+partner));
+ TextView head=label("الرصيد الحالي: "+money2(now)+" "+cur+"\nمن "+st.optString("since","")+" • رصيد أول المدة: "+money2(run)+(at>0?"\nآخر تحديث من النظام: "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(at)):"\nلم يُحمّل الكشف بعد"),14,muted);
+ style(head,0xffe4f6ee,ink);head.setTextSize(14);
+ LinearLayout bar=grid();body=cell(bar,1);action("تحديث من النظام",true,()->{busy=true;toast("جارٍ تحميل الكشف");new Thread(()->{String m;try{fetchStatements(partner);m=null;}catch(Exception e){m=e.getMessage();}String msg=m;runOnUiThread(()->{busy=false;if(msg!=null)toast("تعذّر التحديث • "+msg);statement(partner,name);});}).start();});
+ body=cell(bar,1);final JSONArray all=rows;final double open=run;action("تنزيل CSV",false,()->exportStatement(name,all,open,cur));body=(LinearLayout)bar.getParent();
+ if(rows.length()==0){label("لا توجد حركات محفوظة لهذا العميل في آخر "+STATEMENT_DAYS+" يومًا. اضغط تحديث من النظام عند توفر الإنترنت.",15,muted);return;}
+ LinearLayout table=add(new LinearLayout(this));table.setOrientation(1);table.setBackground(shape(Color.WHITE,14));table.setPadding(dp(8),dp(6),dp(8),dp(6));
+ tableRow(table,new String[]{"التاريخ","المستند","مدين","دائن","الرصيد"},true);
+ for(int i=0;i<rows.length();i++){JSONArray r=rows.optJSONArray(i);run+=r.optDouble(3)-r.optDouble(4);
+  tableRow(table,new String[]{r.optString(0).length()>=10?r.optString(0).substring(2):r.optString(0),r.optString(1)+(r.optString(2).isEmpty()?"":"\n"+r.optString(2)),r.optDouble(3)>0?money2(r.optDouble(3)):"",r.optDouble(4)>0?money2(r.optDouble(4)):"",money2(run)},false);}
+ }
+ String money2(double v){return fmt(BigDecimal.valueOf(v).setScale(2,RoundingMode.HALF_UP));}
+ void tableRow(LinearLayout table,String[] cells,boolean header){LinearLayout row=new LinearLayout(this);row.setOrientation(0);row.setPadding(0,dp(6),0,dp(6));float[] w={1.1f,1.9f,1.1f,1.1f,1.2f};
+ for(int i=0;i<cells.length;i++){TextView t=new TextView(this);t.setText(cells[i]);t.setTextSize(header?12:12.5f);t.setTextColor(header?muted:i==4?teal:ink);if(header||i==4)t.setTypeface(Typeface.DEFAULT_BOLD);t.setGravity(i==1?Gravity.RIGHT:Gravity.CENTER);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,w[i]);lp.setMarginStart(dp(2));row.addView(t,lp);}
+ table.addView(row);if(!header){View line=new View(this);line.setBackgroundColor(0xffe6edf2);table.addView(line,new LinearLayout.LayoutParams(-1,1));}}
+ void exportStatement(String name,JSONArray rows,double open,String cur){StringBuilder csv=new StringBuilder("\uFEFF");csvLine(csv,"كشف حساب",name,cur);csvLine(csv,"التاريخ","المستند","البيان","مدين","دائن","الرصيد");csvLine(csv,"","","رصيد أول المدة","","",String.format(Locale.US,"%.2f",open));
+ double run=open;for(int i=0;i<rows.length();i++){JSONArray r=rows.optJSONArray(i);run+=r.optDouble(3)-r.optDouble(4);csvLine(csv,r.optString(0),r.optString(1),r.optString(2),String.format(Locale.US,"%.2f",r.optDouble(3)),String.format(Locale.US,"%.2f",r.optDouble(4)),String.format(Locale.US,"%.2f",run));}
+ pendingCsv=csv.toString();try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,"كشف-"+name.replaceAll("[^\\p{L}\\p{N} ]","")+"-"+today()+".csv"),91);}catch(ActivityNotFoundException e){pendingCsv=null;toast("لا يوجد تطبيق لحفظ الملف");}}
  String today(){return new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());}
  String digits(String s){StringBuilder v=new StringBuilder();for(char c:s.trim().toCharArray())v.append(Character.isDigit(c)?(char)(48+Character.digit(c,10)):c=='٫'?'.':c);return v.toString();}
  String[] reasons={"اختر سبب التعليق","متبقي لدى العميل","خصم معلق","حوالة / توريد منتظر","فرق سند","تسوية معلقة","أخرى"};
