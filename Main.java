@@ -209,7 +209,11 @@ public class Main extends Activity {
  JSONArray find(JSONObject s,String model,String domain,String fields,int limit)throws Exception{return (JSONArray)odoo(s,model,"search_read",new JSONObject().put("domain",new JSONArray(domain)).put("fields",new JSONArray(fields)).put("limit",limit));}
  int create(String model,JSONObject vals)throws Exception{JSONObject p=new JSONObject().put("vals_list",new JSONArray().put(vals));
  // أودو 19+: رفع datas يمر من _postprocess_contents الذي يرفضه؛ نتخطاه (الصور مصغّرة مسبقًا على الهاتف)
- if(model.equals("ir.attachment"))p.put("context",new JSONObject().put("lang","ar_001").put("image_no_postprocess",true));
+ if(model.equals("ir.attachment")){
+  // أودو الأحدث ألغى حقل datas ويستقبل المحتوى في raw (base64)، والإصدارات الأقدم العكس: نجرب raw ثم datas
+  if(vals.has("datas")){vals.put("raw",vals.remove("datas"));}
+  try{return ((JSONArray)odoo(session,model,"create",p)).getInt(0);}
+  catch(IOException e){if(String.valueOf(e.getMessage()).contains("raw")){vals.put("datas",vals.remove("raw"));p.put("context",new JSONObject().put("lang","ar_001").put("image_no_postprocess",true));return ((JSONArray)odoo(session,model,"create",p)).getInt(0);}throw e;}}
  return ((JSONArray)odoo(session,model,"create",p)).getInt(0);}
  void connect(String url,String login,String k){busy=true;toast("جارٍ الاتصال بأودو");new Thread(()->{try{
  String u=url.trim();if(!u.startsWith("http"))u="https://"+u;u=origin(u);
