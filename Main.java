@@ -182,6 +182,7 @@ public class Main extends Activity {
  field("رمز الشركة");EditText code=input("الرمز من المدير");code.setText(pref.getString("code",""));code.setTextDirection(View.TEXT_DIRECTION_LTR);code.setInputType(4097);
  field("رقم الجوال");EditText phone=input("7xxxxxxxx");phone.setText(pref.getString("phone",""));phone.setTextDirection(View.TEXT_DIRECTION_LTR);phone.setInputType(3);
  field("رقم البطاقة الشخصية");EditText nid=input("كما في ملف التوظيف");nid.setTextDirection(View.TEXT_DIRECTION_LTR);nid.setInputType(2);
+ if(!checked){checked=true;update(true);}
  action("دخول",true,()->{if(code.length()==0||phone.length()<9||nid.length()<5){toast("أكمل الرمز والجوال ورقم البطاقة");return;}
   String c=code.getText().toString().trim(),ph=digits(phone.getText().toString()),id=digits(nid.getText().toString());pref.edit().putString("code",c).putString("phone",ph).apply();
   busy=true;toast("جارٍ التحقق");new Thread(()->{try{
