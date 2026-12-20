@@ -123,7 +123,7 @@ public class Main extends Activity {
  };
  String[] names={"يمني","سعودي","دولار"};for(int i=0;i<3;i++){final int j=i;tabs[i]=small(names[i],-1,false,()->{chosen=j;redraw.run();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.rightMargin=dp(5);selector.addView(tabs[i],p);}redraw.run();body=main;
  Button snap=action("📷   رفع صور التحصيل والإخلاء",true,()->photoUpload());
- Button fund=action("صندوق التحصيل: "+fundName("YER")+"   ▾",false,()->chooseFund());fund.setTextSize(13);snap.setTextSize(18);snap.setMinHeight(dp(64));
+ TextView fund=label(session.optString("name")+" • "+session.optString("company")+"\nالصناديق يحددها المدير من أودو",13,muted);snap.setTextSize(18);snap.setMinHeight(dp(64));
  Button syncBtn=action("مزامنة أودو    •    "+pending+" بانتظار الإرسال",false,()->sync());syncBtn.setTextColor(teal);syncBtn.setCompoundDrawablesWithIntrinsicBounds(null,null,glyph(6,teal),null);syncBtn.setCompoundDrawablePadding(dp(9));
  {String st=syncText.startsWith("الحفظ على الجهاز")?getSharedPreferences("odoo",0).getString("status",syncText):syncText;int w=pending();label(st+(w>0?"\nبانتظار الإرسال: "+w:"")+"",13,muted);
  List<JSONObject> bad=new ArrayList<>();for(JSONObject a:rows())if(a.optInt("stage")==0&&!a.optString("error").isEmpty())bad.add(a);
@@ -139,8 +139,8 @@ public class Main extends Activity {
  QuickGrid grid=add(new QuickGrid());
  for(int i=0;i<6;i++){Button b=small(captions[i],icons[i],i==0,acts[i]);b.setTypeface(Typeface.DEFAULT_BOLD);b.setCompoundDrawablePadding(dp(4));grid.addView(b);}
  action("تحصيل جماعي",false,()->new Batch(false));
- label("ميدان "+version()+"  •  "+session.optString("url").replace("https://",""),13,muted);
- action("تسجيل الخروج",false,()->new AlertDialog.Builder(this).setTitle("تسجيل الخروج؟").setMessage("ستحتاج إلى إدخال اسم المستخدم والمفتاح مرة أخرى. تبقى حركاتك على الهاتف.").setPositiveButton("خروج",(d,w)->{if(file("session").delete()){chosen=0;login();}else toast("تعذّر الخروج");}).setNegativeButton("إلغاء",null).show());
+ label("ميدان "+version()+"  •  "+session.optString("company"),13,muted);
+ action("تسجيل الخروج",false,()->new AlertDialog.Builder(this).setTitle("تسجيل الخروج؟").setMessage("ستحتاج إلى الدخول وموافقة المدير مرة أخرى. تبقى حركاتك على الهاتف.").setPositiveButton("خروج",(d,w)->{if(file("session").delete()){chosen=0;login();}else toast("تعذّر الخروج");}).setNegativeButton("إلغاء",null).show());
  }
  <T extends View>T add(T v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);body.addView(v,p);return v;}
  void style(TextView v,int bg,int fg){GradientDrawable d=new GradientDrawable();d.setColor(bg);d.setCornerRadius(dp(13));if(v instanceof EditText){
@@ -155,7 +155,7 @@ public class Main extends Activity {
  public void onCreate(Bundle b){super.onCreate(b);if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);getWindow().setSoftInputMode(16);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);getWindow().setStatusBarColor(ink);
  try{openDb();loadKey();
  watchNetwork();
- if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()&&"odoo".equals(session.optString("environment"))){scheduleBackground();home();return;}}login();
+ if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()&&"midan".equals(session.optString("environment"))){scheduleBackground();home();return;}if("midan".equals(session.optString("environment"))&&session.optJSONArray("customers")==null){checkApproval();return;}}login();
  }catch(Exception e){start("تعذّر فتح التخزين الآمن");label("احتفظ ببيانات التطبيق وراجع المسؤول",16,ink);}}
  boolean active(){return session!=null&&session.optLong("until")>System.currentTimeMillis();}
  File file(String name){return new File(getFilesDir(),name);}
@@ -175,15 +175,38 @@ public class Main extends Activity {
  cm.registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback(){
   public void onAvailable(android.net.Network n){runOnUiThread(()->{autoTried=false;if(root!=null)root.postDelayed(()->autoSync(),4000);});}
   public void onLost(android.net.Network n){runOnUiThread(()->{if(active()&&!busy&&page==1){syncText="بدون إنترنت • الحركات تُحفظ على الهاتف وتُرسل عند رجوع الاتصال";home();}});}});}catch(Exception e){}}
+ static final String GATE="https://red-planet-odoo-mcp.vercel.app/api/midan"; // بوابة ميدان المركزية في الموصل
  void login(){page=0;session=null;start("الدخول إلى ميدان");
  SharedPreferences pref=getSharedPreferences("odoo",0);
- label("أدخل بيانات حسابك في أودو مرة واحدة. بعدها تحفظ وتزامن بدون إعادة إدخال.",16,muted);
- field("رابط أودو");EditText url=input("https://اسم-القاعدة.odoo.com");url.setText(pref.getString("url",""));url.setTextDirection(View.TEXT_DIRECTION_LTR);url.setInputType(17);
- field("اسم المستخدم");EditText user=input("البريد أو اسم الدخول");user.setText(pref.getString("login",""));user.setTextDirection(View.TEXT_DIRECTION_LTR);user.setInputType(33);
- field("مفتاح API");EditText k=input("المفتاح من إعدادات حسابك في أودو");k.setTextDirection(View.TEXT_DIRECTION_LTR);k.setInputType(129);
- label("المفتاح من: صورتك في أودو ← التفضيلات ← أمان الحساب ← مفتاح API جديد",13,muted);
- action("دخول",true,()->{if(url.length()==0||user.length()==0||k.length()==0){toast("أكمل البيانات الثلاث");return;}connect(url.getText().toString(),user.getText().toString(),k.getText().toString());});
+ label("أدخل رمز الشركة ورقم جوالك ورقم بطاقتك كما في ملف التوظيف. بعد موافقة المدير تبدأ العمل.",16,muted);
+ field("رمز الشركة");EditText code=input("الرمز من المدير");code.setText(pref.getString("code",""));code.setTextDirection(View.TEXT_DIRECTION_LTR);code.setInputType(4097);
+ field("رقم الجوال");EditText phone=input("7xxxxxxxx");phone.setText(pref.getString("phone",""));phone.setTextDirection(View.TEXT_DIRECTION_LTR);phone.setInputType(3);
+ field("رقم البطاقة الشخصية");EditText nid=input("كما في ملف التوظيف");nid.setTextDirection(View.TEXT_DIRECTION_LTR);nid.setInputType(2);
+ action("دخول",true,()->{if(code.length()==0||phone.length()<9||nid.length()<5){toast("أكمل الرمز والجوال ورقم البطاقة");return;}
+  String c=code.getText().toString().trim(),ph=digits(phone.getText().toString()),id=digits(nid.getText().toString());pref.edit().putString("code",c).putString("phone",ph).apply();
+  busy=true;toast("جارٍ التحقق");new Thread(()->{try{
+   String dev=android.provider.Settings.Secure.getString(getContentResolver(),android.provider.Settings.Secure.ANDROID_ID);
+   JSONObject r=gate(new JSONObject().put("op","register").put("code",c).put("phone",ph).put("national_id",id).put("device_id",dev==null?"x":dev).put("device_label",Build.MANUFACTURER+" "+Build.MODEL));
+   JSONObject s=new JSONObject().put("environment","midan").put("code",c).put("token",r.getString("token")).put("name",r.optString("employee")).put("company",r.optString("company")).put("id",Math.abs((c+ph).hashCode()%100000));
+   runOnUiThread(()->{busy=false;try{session=s;save("session",s);checkApproval();}catch(Exception e){toast("تعذّر حفظ الجلسة");}});
+  }catch(Exception e){String m=explain(e);runOnUiThread(()->{busy=false;toast(m);});}}).start();});
  }
+ // انتظار موافقة المدير على الجهاز (من أودو: أجهزة ميدان)
+ void checkApproval(){page=0;start("بانتظار الموافقة");label("مرحبًا "+session.optString("name"),20,ink);
+ label("أُرسل طلب ربط هذا الهاتف إلى المدير. بعد موافقته اضغط تحقق الآن.",16,muted);
+ action("تحقق الآن",true,()->{busy=true;new Thread(()->{try{JSONObject s=session;refreshOdoo(s);runOnUiThread(()->{busy=false;try{enter(s);scheduleBackground();toast("✓ تمت الموافقة • مرحبًا "+s.optString("name"));}catch(Exception e){toast("تعذّر حفظ الجلسة");}});}
+  catch(Exception e){String m=explain(e);runOnUiThread(()->{busy=false;toast(m.contains("بانتظار")?"ما زال بانتظار موافقة المدير":m);});}}).start();});
+ action("تغيير البيانات",false,()->{file("session").delete();login();});}
+ // كل الاتصال عبر البوابة: الرمز + رمز الجهاز
+ JSONObject gate(JSONObject body)throws Exception{
+ if(session!=null&&!body.has("code")){body.put("code",session.optString("code")).put("token",session.optString("token"));}
+ HttpURLConnection h=(HttpURLConnection)new URL(GATE).openConnection();
+ try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(15000);h.setReadTimeout(90000);h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json; charset=utf-8");
+ try(OutputStream o=h.getOutputStream()){o.write(body.toString().getBytes("UTF-8"));}
+ int c=h.getResponseCode();InputStream in=c<400?h.getInputStream():h.getErrorStream();String text="";
+ if(in!=null)try(Scanner sc=new Scanner(in,"UTF-8")){sc.useDelimiter("\\A");if(sc.hasNext())text=sc.next();}
+ JSONObject r;try{r=new JSONObject(text);}catch(Exception e){throw new IOException("ردّ غير متوقع من البوابة (HTTP "+c+")");}
+ if(c!=200)throw new IOException(r.optString("error","HTTP "+c));return r;}finally{h.disconnect();}}
  static String q(String v){return JSONObject.quote(v);}
  // يقبل الرابط كما يُنسخ من المتصفح (مثل .../odoo أو .../web#...) ويأخذ عنوان الموقع فقط
  static String origin(String u){try{URL x=new URL(u.trim().replace("http://","https://"));return "https://"+x.getHost()+(x.getPort()>0&&x.getPort()!=443?":"+x.getPort():"");}catch(Exception e){return u.trim();}}
@@ -225,22 +248,8 @@ public class Main extends Activity {
  getSharedPreferences("odoo",0).edit().putString("url",u).putString("login",login.trim()).apply();
  runOnUiThread(()->{busy=false;try{enter(s);scheduleBackground();toast("مرحبًا "+s.optString("name"));}catch(Exception e){toast("تعذّر حفظ الجلسة");}});
  }catch(Exception e){String m=e.getMessage();runOnUiThread(()->{busy=false;toast(m==null||m.isEmpty()?"تعذّر الاتصال بأودو، تحقق من الرابط والإنترنت":m);});}}).start();}
- void refreshOdoo(JSONObject s)throws Exception{
- // العملاء الذين تعاملنا معهم فقط: لهم فاتورة مبيعات مرحّلة (عليهم أو على أحد فروعهم)
- JSONArray ps=find(s,"res.partner","[[\"parent_id\",\"=\",false],\"|\",[\"invoice_ids\",\"any\",[[\"move_type\",\"in\",[\"out_invoice\",\"out_refund\"]],[\"state\",\"=\",\"posted\"]]],[\"child_ids\",\"any\",[[\"invoice_ids\",\"any\",[[\"move_type\",\"in\",[\"out_invoice\",\"out_refund\"]],[\"state\",\"=\",\"posted\"]]]]]]","[\"id\",\"name\"]",5000);
- JSONArray cs=new JSONArray();for(int i=0;i<ps.length();i++){JSONObject x=ps.getJSONObject(i);cs.put(new JSONArray().put(x.getInt("id")).put(x.optString("name")));}
- s.put("customers",cs);
- JSONObject cur=new JSONObject();JSONArray cu=(JSONArray)odoo(s,"res.currency","search_read",new JSONObject().put("domain",new JSONArray("[[\"name\",\"in\",[\"YER\",\"SAR\",\"USD\"]]]")).put("fields",new JSONArray("[\"id\",\"name\"]")).put("context",new JSONObject().put("active_test",false)));
- for(int i=0;i<cu.length();i++)cur.put(cu.getJSONObject(i).getString("name"),cu.getJSONObject(i).getInt("id"));s.put("currencies",cur);
- JSONArray co=find(s,"res.company","[]","[\"currency_id\"]",1);String home=co.length()>0?str(co.getJSONObject(0),"currency_id"):"YER";s.put("home_currency",home).put("synced_at",System.currentTimeMillis());
- JSONObject jr=s.optJSONObject("journals")!=null?s.getJSONObject("journals"):new JSONObject(),opts=new JSONObject();
- JSONArray js=find(s,"account.journal","[[\"type\",\"=\",\"cash\"]]","[\"id\",\"name\",\"currency_id\"]",200);
- for(int i=0;i<js.length();i++){JSONObject j=js.getJSONObject(i);String code=j.optJSONArray("currency_id")==null?home:str(j,"currency_id");if(opts.optJSONArray(code)==null)opts.put(code,new JSONArray());opts.getJSONArray(code).put(new JSONArray().put(j.getInt("id")).put(j.optString("name")));}
- s.put("journal_options",opts);
- String who=s.optString("fund_hint",s.optString("name"));
- for(String code:new String[]{"YER","SAR","USD"}){JSONArray o=opts.optJSONArray(code);if(o==null||o.length()==0)continue;int keep=jr.optInt(code);boolean ok=false;for(int i=0;i<o.length();i++)if(o.optJSONArray(i).optInt(0)==keep)ok=true;
-  if(ok&&s.optBoolean("fund_pinned"))continue;int best=fundFor(o,who);jr.put(code,best>0?best:(ok?keep:o.optJSONArray(0).optInt(0)));}
- s.put("journals",jr);}
+ void refreshOdoo(JSONObject s)throws Exception{JSONObject was=session;session=s;try{JSONObject r=gate(new JSONObject().put("op","status"));
+ s.put("customers",r.getJSONArray("customers")).put("journals",r.optJSONObject("journals")==null?new JSONObject():r.getJSONObject("journals")).put("name",r.optString("employee",s.optString("name"))).put("company",r.optString("company")).put("home_currency","YER").put("synced_at",System.currentTimeMillis());}finally{session=was==null?s:was;}}
  // صندوق المتحصل: يطابق اسمه مع اسم الصندوق (مثل "صندوق تحصيل حسين")
  static int fundFor(JSONArray options,String who){for(String w:who.split("[\\s•\\-]+")){if(w.length()<3)continue;for(int i=0;i<options.length();i++){JSONArray o=options.optJSONArray(i);if(o.optString(1).contains("تحصيل")&&o.optString(1).contains(w))return o.optInt(0);}}return 0;}
  String fundName(String code){JSONArray o=session==null||session.optJSONObject("journal_options")==null?null:session.optJSONObject("journal_options").optJSONArray(code);int id=session==null||session.optJSONObject("journals")==null?0:session.optJSONObject("journals").optInt(code);if(o!=null)for(int i=0;i<o.length();i++)if(o.optJSONArray(i).optInt(0)==id)return o.optJSONArray(i).optString(1);return "غير محدد";}
@@ -258,36 +267,7 @@ public class Main extends Activity {
  return create("x_payment_bulk_receipt_wizard",new JSONObject().put("x_date",date).put("x_currency_id",curId).put("x_journal_id",journal).put("x_notes","أُنشئت من تطبيق ميدان • "+session.optString("name")));}
  int note(int batch,String html)throws Exception{Object r=odoo(session,"x_payment_bulk_receipt_wizard","message_post",new JSONObject().put("ids",new JSONArray().put(batch)).put("body",html).put("message_type","comment").put("subtype_xmlid","mail.mt_note"));return r instanceof JSONArray?((JSONArray)r).getInt(0):((Number)r).intValue();}
  static String esc(String v){return v.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");}
- int submitOdoo(JSONObject a)throws Exception{
- String uuid=a.getString("uuid"),kind=a.getString("kind"),date=a.getString("date"),code=a.optString("currency");if(code.isEmpty())code="YER";
- String tag="ميدان "+uuid,ref=digits(a.optString("ref")),note=a.optString("note").trim();int batch=dayBatch(date,code);
- if(kind.equals("receipt")){JSONArray f=find(session,"x_payment_bulk_receipt_line","[[\"x_name\",\"=\","+q(tag)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
-  BigDecimal pending=num(a.optString("pending","0"));JSONObject v=new JSONObject().put("x_wizard_id",batch).put("x_partner_id",a.getInt("partner")).put("x_receipt_number",ref.isEmpty()?uuid.substring(0,8):ref).put("x_amount",num(a.getString("amount")).doubleValue()).put("x_pending_amount",pending.doubleValue()).put("x_name",tag);
-  if(pending.signum()>0)v.put("x_pending_reason",a.optString("reason").isEmpty()?"other":a.optString("reason"));if(!note.isEmpty())v.put("x_notes",note);
-  return create("x_payment_bulk_receipt_line",v);}
- if(kind.equals("pending_deposit")){JSONArray f=find(session,"x_pending_bulk_deposit_line","[[\"x_name\",\"=\","+q(tag)+"]]","[\"id\"]",1);if(f.length()>0)return f.getJSONObject(0).getInt("id");
-  JSONObject v=new JSONObject().put("x_receipt_wizard_id",batch).put("x_partner_id",a.getInt("partner")).put("x_amount",num(a.getString("amount")).doubleValue()).put("x_currency_id",session.getJSONObject("currencies").getInt(code)).put("x_allocation_mode","fifo").put("x_name",tag);
-  if(!ref.isEmpty())v.put("x_reference",ref);if(!note.isEmpty())v.put("x_notes",note);
-  return create("x_pending_bulk_deposit_line",v);}
- if(kind.equals("clearance")){String[] pics=a.optString("photo").split("\\|");
-  boolean any=false;for(String x:pics)if(x.length()>100)any=true;if(!any)throw new IOException("الصور مفقودة");
-  int eb=clearanceBatch(batch,date,code);
-  String text=a.optBoolean("photos_only")?"صور التحصيل والإخلاء من ميدان • "+session.optString("name")+" • بانتظار الإدخال والمراجعة":"إخلاء يومي من ميدان • "+session.optString("name")+" • المبلغ "+a.optString("amount")+" "+code+(note.isEmpty()?"":" • "+note);
-  appendNote("x_rp_expense_batch",eb,text+" ["+tag+"]",tag);
-  int first=0;
-  int nx=0,nc=0;
-  for(int i=0;i<pics.length&&i<12;i++){String raw=pics[i];boolean sheet=raw.startsWith("c:")||(!raw.startsWith("x:")&&i==1);String pic=raw.replaceFirst("^[xc]:","").replaceFirst("^data:[^,]+,","");if(pic.length()<100)continue;String t=tag+"#"+i;
-   String title=sheet?"ورقة التحصيل "+(++nc):"إشعار الإخلاء "+(++nx);
-   JSONArray f=find(session,"ir.attachment","[[\"description\",\"=\","+q(t)+"]]","[\"id\"]",1);
-   int aid;if(f.length()>0){aid=f.getJSONObject(0).getInt("id");write("ir.attachment",aid,new JSONObject().put("res_model","x_rp_expense_batch").put("res_id",eb));}
-   else aid=create("ir.attachment",new JSONObject().put("name",title+" - "+session.optString("name")+" - "+date+".jpg").put("datas",pic).put("res_model","x_rp_expense_batch").put("res_id",eb).put("mimetype","image/jpeg").put("description",t));
-   // صور الإخلاء والمرفقات: تظهر أيضًا في دفعة التحصيل اليومي (مرفقات الإخلاء والتحصيل)
-   write("x_rp_expense_batch",eb,new JSONObject().put("x_image_ids",new JSONArray().put(new JSONArray().put(4).put(aid))));
-   if(first==0)first=aid;}
-  return first;}
- String label=kind.equals("deposit")?"سند إيداع":kind.equals("expense")?"مصروف":"متابعة ميدانية";
- appendNote("x_payment_bulk_receipt_wizard",batch,label+" من ميدان • "+date+(a.optString("customer").isEmpty()?"":" • "+a.optString("customer"))+(kind.equals("visit")?"":" • "+a.optString("amount")+" "+code)+(ref.isEmpty()?"":" • رقم "+ref)+(note.isEmpty()?"":" • "+note)+" ["+tag+"]",tag);
- return batch;}
+ int submitOdoo(JSONObject a)throws Exception{JSONObject r=gate(new JSONObject().put("op","submit").put("record",a));if(!a.optString("uuid").equals(r.optString("uuid")))throw new IOException("ردّ غير مطابق من البوابة");return r.optInt("odoo_id");}
  void write(String model,int id,JSONObject vals)throws Exception{odoo(session,model,"write",new JSONObject().put("ids",new JSONArray().put(id)).put("vals",vals));}
  // يضيف سطرًا إلى الملاحظات العامة مرة واحدة فقط (لا يتكرر عند إعادة الإرسال)
  void appendNote(String model,int id,String line,String tag)throws Exception{JSONArray r=find(session,model,"[[\"id\",\"=\","+id+"]]","[\"x_notes\"]",1);String old=r.length()>0?str(r.getJSONObject(0),"x_notes"):"";if(old.contains(tag))return;write(model,id,new JSONObject().put("x_notes",old.isEmpty()?line:old+"\n"+line));}
@@ -326,7 +306,7 @@ public class Main extends Activity {
  runOnUiThread(()->{busy=false;new AlertDialog.Builder(this).setTitle("تحديث ميدان "+p.versionName).setMessage((notes.isEmpty()?"":notes+"\n\n")+"تم تنزيل التحديث والتحقق من توقيعه. سجلاتك تبقى كما هي.").setNegativeButton("لاحقًا",null).setPositiveButton("تثبيت الآن",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFile.URI,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}catch(Exception e){toast("تعذّر فتح المثبّت");}}).show();});
  }catch(Exception e){runOnUiThread(()->{busy=false;if(!quiet)toast("تعذّر التحقق من التحديث. تأكد من الإنترنت");});}}).start();}
  void remote(boolean update){
- if(update){update(false);return;}
+ if(update){update(false);return;}if(true){history();return;}
  busy=true;toast(update?"جارٍ التحقق من التحديثات":"جارٍ تحميل السجل");
  new Thread(()->{try{
  int current=getPackageManager().getPackageInfo(getPackageName(),0).versionCode;
@@ -501,6 +481,7 @@ public class Main extends Activity {
  if(e instanceof java.net.UnknownHostException||m.contains("resolve host"))why="لا يوجد إنترنت أو تعذّر الوصول لعنوان أودو (تحقق من الشبكة أو أطفئ VPN)";
  else if(e instanceof java.net.SocketTimeoutException)why="انتهت مهلة الاتصال، الإنترنت ضعيف";
  else if(e instanceof java.net.ConnectException||e instanceof javax.net.ssl.SSLException)why="تعذّر الاتصال بخادم أودو";
+ else if(e instanceof IOException&&m.matches(".*[\u0600-\u06FF].*"))return m;
  else if(m.contains("صورة")||m.contains("الصور"))why=m;
  else if(m.contains("صندوق"))why=m;
  else if(m.contains("Access")||m.contains("صلاحي")||m.contains("access"))why="المستخدم ليس له صلاحية على هذا النموذج في أودو";
@@ -509,7 +490,7 @@ public class Main extends Activity {
  String raw=c+": "+(m.equals("null")?"":m);if(raw.length()>220)raw=raw.substring(0,220);
  return why.equals(m)?m:why+" — "+raw;}
  String pushAll(){synchronized(SYNC_LOCK){String status;
- try{find(session,"res.currency","[[\"name\",\"=\",\"YER\"]]","[\"id\"]",1);
+ try{
  int n=0,failed=0;String last="";
  for(JSONObject a:rows()){if(a.optInt("stage")!=0)continue;
  String id=a.optString("uuid");
@@ -521,7 +502,7 @@ public class Main extends Activity {
  try{getSharedPreferences("odoo",0).edit().putString("status",status).apply();}catch(Exception e){}
  return status;}}
  // تشغيل المزامنة في الخلفية والتطبيق مقفول (MidanJob)
- boolean prepareBackground(Context c){try{attachBaseContext(c);openDb();loadKey();if(!file("session").exists())return false;session=read("session");return active()&&"odoo".equals(session.optString("environment"));}catch(Exception e){return false;}}
+ boolean prepareBackground(Context c){try{attachBaseContext(c);openDb();loadKey();if(!file("session").exists())return false;session=read("session");return active()&&"midan".equals(session.optString("environment"));}catch(Exception e){return false;}}
  void loadKey()throws Exception{KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);if(!ks.containsAlias("field")){KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");gen.init(new KeyGenParameterSpec.Builder("field",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());gen.generateKey();}key=(SecretKey)ks.getKey("field",null);}
  void scheduleBackground(){try{android.app.job.JobScheduler js=(android.app.job.JobScheduler)getSystemService(JOB_SCHEDULER_SERVICE);
  if(js.getPendingJob(160)!=null)return;
