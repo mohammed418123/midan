@@ -17,7 +17,7 @@ import java.util.*;
 import java.math.*;
 import org.json.*;
 public class Main extends Activity {
- static final String API="https://wkfwcvcyxxqhfowudsmv.supabase.co/rest/v1/rpc/field_api"; // HTTPS gateway, empty for isolated demo
+ static final String API="https://gmbqieuyuptnxlddyaer.supabase.co/functions/v1/midan-gateway"; // بوابة ميدان إلى أودو التجريبي
  static final String REL="https://github.com/mohammed418123/midan/releases/"; // التحديثات من إصدارات جيت هاب
  boolean demo=API.isEmpty(),busy,checked;
  int run;String runDay,runLast="",keepDay; // إدخال متتابع: عدد السندات المحفوظة في هذه الجلسة
@@ -146,7 +146,7 @@ public class Main extends Activity {
  Spinner choices(String[] a){Spinner s=add(new Spinner(this,Spinner.MODE_DIALOG));s.setPrompt(a.length==3?"اختيار العملة":a[0].equals("وعد بالسداد")?"نتيجة المتابعة":a[0]);s.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,a));s.setMinimumHeight(dp(50));GradientDrawable box=shape(0xfff6f9fb,12);box.setStroke(dp(1),0xffd3dfe7);s.setBackground(box);return s;}
  public void onCreate(Bundle b){super.onCreate(b);if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false);getWindow().setSoftInputMode(16);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);getWindow().setStatusBarColor(ink);
  try{openDb();KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);if(!ks.containsAlias("field")){KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");gen.init(new KeyGenParameterSpec.Builder("field",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());gen.generateKey();}key=(SecretKey)ks.getKey("field",null);
- if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()){home();return;}}login();
+ if(file("session").exists()){session=read("session");if(session.getBoolean("demo")==demo&&active()&&"odoo_test".equals(session.optString("environment"))){home();return;}}login();
  }catch(Exception e){start("تعذّر فتح التخزين الآمن");label("احتفظ ببيانات التطبيق وراجع المسؤول",16,ink);}}
  boolean active(){return session!=null&&session.optLong("until")>System.currentTimeMillis();}
  File file(String name){return new File(getFilesDir(),name);}
@@ -155,7 +155,7 @@ public class Main extends Activity {
  String prefix(){return (demo?"demo":"user")+session.optInt("id")+"_";}
  List<String> queue(){List<String> result=new ArrayList<>();for(String f:fileList())if(f.startsWith(prefix())&&f.endsWith(".bin"))result.add(f);return result;}
  JSONObject post(String path,JSONObject data,String token)throws Exception{
- if(!API.startsWith("https://"))throw new IOException();HttpURLConnection h=(HttpURLConnection)new URL((path.equals("/check")||path.equals("/submit"))?"https://wkfwcvcyxxqhfowudsmv.supabase.co/functions/v1/midan-bridge":API).openConnection();try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(10000);h.setReadTimeout(30000);h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");h.setRequestProperty("apikey","sb_publishable_bBS9sHCHW0Br8kwZ9XQ3pQ_9bwUuULh");data=new JSONObject().put("ticket",token).put("op",path.substring(1)).put("body",data);
+ if(!API.startsWith("https://"))throw new IOException();HttpURLConnection h=(HttpURLConnection)new URL(API).openConnection();try{h.setInstanceFollowRedirects(false);h.setConnectTimeout(10000);h.setReadTimeout(30000);h.setDoOutput(true);h.setRequestProperty("Content-Type","application/json");data=new JSONObject().put("ticket",token).put("op",path.substring(1)).put("body",data);
  try(OutputStream out=h.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}if(h.getResponseCode()!=200)throw new IOException();
  try(Scanner s=new Scanner(h.getInputStream(),"UTF-8")){return new JSONObject(s.useDelimiter("\\A").next());}}finally{h.disconnect();}}
  void login(){page=0;session=null;start("تفعيل ميدان");
