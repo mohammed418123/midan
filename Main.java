@@ -20,6 +20,7 @@ public class Main extends Activity {
  static final String API="https://wkfwcvcyxxqhfowudsmv.supabase.co/rest/v1/rpc/field_api"; // HTTPS gateway, empty for isolated demo
  static final String REL="https://github.com/mohammed418123/midan/releases/"; // التحديثات من إصدارات جيت هاب
  boolean demo=API.isEmpty(),busy,checked;
+ int run;String runDay,runLast="",keepDay; // إدخال متتابع: عدد السندات المحفوظة في هذه الجلسة
  int ink=0xff153549,teal=0xff00695e,muted=0xff476274;
  LinearLayout body; JSONObject session; SecretKey key;
  String[] types={"سند تحصيل","متابعة ميدانية","إخلاء يومي","سند إيداع","مصروف","توريد معلّق"};
@@ -386,7 +387,7 @@ public class Main extends Activity {
  String reference(){return digits(ref.getText().toString());}
  }
  class Batch{
- Line current;boolean settlement,quick,editingDelivered;AlertDialog editor;List<Line> lines=new ArrayList<>();Map<String,Integer> customers=new LinkedHashMap<>();TextView total;Spinner currency;EditText day;LinearLayout group;
+ Line current;boolean settlement,quick,editingDelivered,next;AlertDialog editor;List<Line> lines=new ArrayList<>();Map<String,Integer> customers=new LinkedHashMap<>();TextView total;Spinner currency;EditText day;LinearLayout group;
  String cur(){return money[currency.getSelectedItemPosition()];}
  List<JSONObject> saved;
  Batch(boolean mode){this(mode,false);}
@@ -404,7 +405,7 @@ public class Main extends Activity {
  JSONArray arr=session.optJSONArray("customers");for(int i=0;i<arr.length();i++){JSONArray a=arr.optJSONArray(i);customers.put(a.optString(1)+" • "+a.optInt(0),a.optInt(0));}
  LinearLayout top=body;LinearLayout dates=quick?grid():null;Adaptive ad=quick?null:add(new Adaptive(265));body=quick?cell(dates,1):column(ad);if(quick)mini("التاريخ");else field("التاريخ");day=input("تاريخ الدفعة");if(quick)compact(day);day.setText(today());day.setTextDirection(View.TEXT_DIRECTION_LTR);day.setTextSize(14);day.setFocusable(false);
  day.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(Main.this,(x,y,m,z)->{day.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z));refresh();},c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
- body=quick?cell(dates,1.2f):column(ad);if(quick)mini("العملة");else field("العملة");currency=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});currency.setSelection(chosen);if(quick){currency.setMinimumHeight(dp(44));((LinearLayout.LayoutParams)currency.getLayoutParams()).topMargin=dp(3);}body=top;
+ body=quick?cell(dates,1.2f):column(ad);if(quick)mini("العملة");else field("العملة");currency=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});currency.setSelection(chosen);if(quick&&run>0&&runDay!=null)day.setText(runDay);if(quick){currency.setMinimumHeight(dp(44));((LinearLayout.LayoutParams)currency.getLayoutParams()).topMargin=dp(3);}body=top;
  if(mode)label("اترك رقم السند فارغًا للتوريد من الأقدم أولًا.",14,muted);
  if(!quick)second();LinearLayout screen=body;if(!quick)body=foot;
  total=label("",13,ink);total.setBackground(shape(0xffe3f6f0,12));total.setPadding(dp(4),dp(5),dp(4),dp(5));total.setGravity(Gravity.CENTER);total.setTypeface(Typeface.DEFAULT_BOLD);if(quick)total.setVisibility(8);body=screen;
@@ -422,9 +423,9 @@ public class Main extends Activity {
  pictureControls();}
  if(quick){
   body=homeBody;
-  TextView head=new TextView(Main.this);head.setText("سند تحصيل جديد");head.setTextSize(19);head.setTypeface(Typeface.DEFAULT_BOLD);head.setTextColor(ink);head.setGravity(Gravity.RIGHT);head.setPadding(dp(18),dp(16),dp(18),dp(2));
+  TextView head=new TextView(Main.this);head.setText(run>0?"سند جديد  •  محفوظ "+run+(runLast.isEmpty()?"":"\nآخر سند: "+runLast):"سند تحصيل جديد");head.setTextSize(19);head.setTypeface(Typeface.DEFAULT_BOLD);head.setTextColor(ink);head.setGravity(Gravity.RIGHT);head.setPadding(dp(18),dp(16),dp(18),dp(2));
   editor=new AlertDialog.Builder(Main.this).setCustomTitle(head).setView(modalScroll)
-   .setNegativeButton("إلغاء",(d,w)->{}).setPositiveButton("حفظ السند",null).create();
+   .setNegativeButton(run>0?"إنهاء":"إلغاء",(d,w)->{}).setPositiveButton("حفظ ← التالي",null).create();
   editor.setCanceledOnTouchOutside(false);
   editor.show();
   editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->commit());
@@ -433,7 +434,7 @@ public class Main extends Activity {
   w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
   View host=root;Runnable resize=()->{if(!editor.isShowing())return;int available=host.getWidth();float density=getResources().getDisplayMetrics().density;if(available>0)w.setLayout(dp(receiptDialogWidth((int)(available/density))),-2);};
   host.post(resize);View.OnLayoutChangeListener fit=(v,l,t,r,b,ol,ot,orr,ob)->{if(r-l!=orr-ol)resize.run();};host.addOnLayoutChangeListener(fit);
-  editor.setOnDismissListener(d->{host.removeOnLayoutChangeListener(fit);if(page==3){page=1;photo="";}});
+  editor.setOnDismissListener(d->{host.removeOnLayoutChangeListener(fit);if(next){root.post(()->new Batch(false,true));return;}if(page==3){page=1;photo="";}if(run>0){String rd=runDay;run=0;runLast="";runDay=null;report(rd);toast("تم إدخال السندات");}});
   return;
  }
  body=foot;
@@ -562,7 +563,7 @@ public class Main extends Activity {
  }
  void commit(){
  if(!active()){toast("انتهت الجلسة");return;}
- if(!valid())return;try{List<JSONObject> data=calculate(true);db.beginTransaction();try{for(JSONObject a:data)insertRecord(a,0);db.setTransactionSuccessful();}finally{db.endTransaction();}chosen=currency.getSelectedItemPosition();if(quick){editor.dismiss();report(day.getText().toString());toast("حُفظ السند في السجل");}else{home();toast("حُفظت الدفعة • "+data.size()+" بنود");}}
+ if(!valid())return;try{List<JSONObject> data=calculate(true);db.beginTransaction();try{for(JSONObject a:data)insertRecord(a,0);db.setTransactionSuccessful();}finally{db.endTransaction();}chosen=currency.getSelectedItemPosition();if(quick){JSONObject a=data.get(0);run++;runDay=day.getText().toString();runLast=a.optString("customer").replaceAll(" • [0-9]+$","")+"  "+fmt(num(a.optString("amount")))+" "+cur();next=true;editor.dismiss();toast("✓ حُفظ السند "+run);}else{home();toast("حُفظت الدفعة • "+data.size()+" بنود");}}
  catch(IllegalArgumentException e){toast(e.getMessage());}catch(Exception e){toast("تعذّر حفظ الدفعة");}
  }
  }
@@ -572,7 +573,7 @@ public class Main extends Activity {
  void form(int k){page=3;photo="";start(types[k]);JSONArray customers=session.optJSONArray("customers");Map<String,Integer> ids=new LinkedHashMap<>();
  LinearLayout parent=panel(Color.WHITE);if(k==1)field("العميل");AutoCompleteTextView who=add(new AutoCompleteTextView(this));style(who,Color.WHITE,ink);who.setHint("ابحث عن العميل بالاسم أو الرقم");who.setThreshold(1);
  if(k<2){for(int i=0;i<customers.length();i++){JSONArray a=customers.optJSONArray(i);ids.put(a.optString(1)+" • "+a.optInt(0),a.optInt(0));}who.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,new ArrayList<String>(ids.keySet())));}else who.setVisibility(8);
- if(k==1){who.setFocusable(false);who.setOnClickListener(v->pickCustomer(who,ids.keySet(),()->{}));}field(k==1?"تاريخ المتابعة":"تاريخ الحركة");EditText date=input("تاريخ الحركة");date.setText(today());date.setFocusable(false);date.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(this,(x,y,m,z)->date.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z)),c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
+ if(k==1){who.setFocusable(false);who.setOnClickListener(v->pickCustomer(who,ids.keySet(),()->{}));}field(k==1?"تاريخ المتابعة":"تاريخ الحركة");EditText date=input("تاريخ الحركة");date.setText(today());if(keepDay!=null){date.setText(keepDay);keepDay=null;}date.setFocusable(false);date.setOnClickListener(v->{Calendar c=Calendar.getInstance();DatePickerDialog d=new DatePickerDialog(this,(x,y,m,z)->date.setText(String.format(Locale.US,"%04d-%02d-%02d",y,m+1,z)),c.get(1),c.get(2),c.get(5));d.getDatePicker().setMaxDate(System.currentTimeMillis());d.show();});
  if(k>=3)field(k==4?"رقم سند المصروف":"رقم سند الإيداع");EditText ref=input(k==0?"رقم سند التحصيل":"رقم المستند");if(k==1||k==2)ref.setVisibility(8);
  body=parent;second();LinearLayout lastPanel=panel(Color.WHITE);if(k!=1)field("العملة");Spinner cur=choices(new String[]{"ريال يمني","ريال سعودي","دولار أمريكي"});cur.setSelection(chosen);if(k!=1)field(k==2?"مبلغ الإخلاء":k==3?"المبلغ المودع":"قيمة المصروف");EditText amount=input("المبلغ");amount.setInputType(8194);if(k==1){cur.setVisibility(8);amount.setVisibility(8);}
  if(k==1)field("نتيجة المتابعة");Spinner result=choices(outcomes);if(k!=1)result.setVisibility(8);
@@ -588,7 +589,7 @@ public class Main extends Activity {
  String currency=k==1?"":money[cur.getSelectedItemPosition()];
  if(k==0)for(JSONObject b:rows()){if("receipt".equals(b.optString("kind"))&&r.equals(b.optString("ref"))&&currency.equals(b.optString("currency"))){toast("السند محفوظ مسبقًا");return;}}
  String id=UUID.randomUUID().toString();JSONObject data=new JSONObject().put("uuid",id).put("date",date.getText().toString()).put("kind",codes[k]).put("partner",k<2?ids.get(customer).intValue():0).put("customer",customer).put("amount",a).put("currency",currency).put("ref",r).put("note",n).put("photo",photo).put("result",k==1?new String[]{"payment_promise","no_answer","statement_request","account_objection","needs_visit"}[result.getSelectedItemPosition()]:"");
- insertRecord(data,0);if(k!=1)chosen=cur.getSelectedItemPosition();home();toast("حُفظت المسودة محليًا");}catch(Exception e){toast("تعذّر الحفظ، راجع البيانات والمساحة");}});
+ insertRecord(data,0);if(k!=1)chosen=cur.getSelectedItemPosition();keepDay=date.getText().toString();form(k);toast("✓ حُفظ • أدخل التالي، أو ارجع للرئيسية");}catch(Exception e){toast("تعذّر الحفظ، راجع البيانات والمساحة");}});
  body=screen;}
  Button removePicture;
  void pictureControls(){
